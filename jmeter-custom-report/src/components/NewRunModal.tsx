@@ -66,9 +66,10 @@ export function NewRunModal({ projectId, onClose, onSuccess }: NewRunModalProps)
         workerRef.current = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
 
         workerRef.current.onmessage = async (e) => {
-            const { type, data, error } = e.data;
+            const { type, payload } = e.data;
 
-            if (type === 'complete') {
+            if (type === 'PARSE_COMPLETE') {
+                const { data } = payload;
                 const rows = data as JtlRow[];
                 setStats(prev => ({ ...prev, totalRows: rows.length }));
                 setStatus('uploading');
@@ -100,14 +101,14 @@ export function NewRunModal({ projectId, onClose, onSuccess }: NewRunModalProps)
                     workerRef.current?.terminate();
                 }
 
-            } else if (type === 'error') {
+            } else if (type === 'ERROR') {
                 setStatus('error');
-                setErrorMsg(error || 'Error parsing file');
+                setErrorMsg(payload || 'Error parsing file');
                 workerRef.current?.terminate();
             }
         };
 
-        workerRef.current.postMessage({ file });
+        workerRef.current.postMessage({ type: 'PARSE_FILE', payload: { file } });
     };
 
     return (

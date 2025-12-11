@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
     LineChart,
     Line,
@@ -11,12 +11,10 @@ import {
     AreaChart,
     Area
 } from 'recharts';
-import type { JtlRow } from '../../types';
-import { aggregateByTime } from '../../lib/stats';
 import { ExpandableGraph } from '../common/ExpandableGraph';
 
 interface ThroughputProps {
-    data: JtlRow[];
+    data: any[]; // Aggregated data
     granularity: number;
     setGranularity: (g: number) => void;
     timezone: string;
@@ -24,13 +22,13 @@ interface ThroughputProps {
 }
 
 export const Throughput: React.FC<ThroughputProps> = ({
-    data,
+    data: timeSeriesData,
     granularity,
     setGranularity,
     timezone,
     setTimezone
 }) => {
-    const timeSeriesData = useMemo(() => aggregateByTime(data, granularity, false, timezone), [data, granularity, timezone]);
+    // Aggregation removed
 
     return (
         <div className="space-y-8 animate-in fade-in duration-500">

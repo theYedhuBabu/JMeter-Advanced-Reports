@@ -1,0 +1,15 @@
+{
+    "name": "jmeter-reports-root",
+    "version": "1.0.0",
+    "private": true,
+    "scripts": {
+        "test": "cd jmeter-custom-report && npm run test:all",
+        "test:all": "cd jmeter-custom-report && npm run test:all",
+        "test:frontend": "cd jmeter-custom-report && npm run test",
+        "test:backend": "cd jmeter-custom-report && npm run test:backend",
+        "test:e2e": "cd jmeter-custom-report && npm run test:e2e",
+        "install-app": "cd jmeter-custom-report && npm install",
+        "install-backend": "cd jmeter-custom-report/backend && npm install",
+        "postinstall": "npm run install-app && npm run install-backend"
+    }
+}

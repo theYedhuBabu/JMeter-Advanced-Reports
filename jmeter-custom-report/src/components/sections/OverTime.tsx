@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
     LineChart,
     Line,
@@ -9,35 +9,30 @@ import {
     Legend,
     ResponsiveContainer
 } from 'recharts';
-import type { JtlRow } from '../../types';
-import { aggregateByTime } from '../../lib/stats';
 import { ExpandableGraph } from '../common/ExpandableGraph';
 
 interface OverTimeProps {
-    data: JtlRow[];
+    data: any[]; // Aggregated time series points
     granularity: number;
     setGranularity: (g: number) => void;
     selectedLabels: string[];
     colors: string[];
-    isDistributed?: boolean;
+    // isDistributed?: boolean; // No longer needed
     timezone: string;
     setTimezone: (tz: string) => void;
 }
 
 export const OverTime: React.FC<OverTimeProps> = ({
-    data,
+    data: timeSeriesData, // Aliased to existing variable name
     granularity,
     setGranularity,
     selectedLabels,
     colors,
-    isDistributed = false,
     timezone,
     setTimezone
 }) => {
-    const timeSeriesData = useMemo(() => {
-        if (!data || data.length === 0) return [];
-        return aggregateByTime(data, granularity, isDistributed, timezone);
-    }, [data, granularity, isDistributed, timezone]);
+    // const timeSeriesData = useMemo(() => { ... }, [...]); // Removed internal aggregation
+    // Data is now passed as aggregated points
 
     if (!timeSeriesData || timeSeriesData.length === 0) {
         return <div className="p-8 text-center text-muted-foreground">No data available for the selected period.</div>;

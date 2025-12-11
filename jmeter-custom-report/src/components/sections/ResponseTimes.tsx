@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
     LineChart,
     Line,
@@ -11,80 +11,28 @@ import {
     BarChart,
     Bar
 } from 'recharts';
-import _ from 'lodash';
-import type { JtlRow } from '../../types';
-import { calculatePercentile } from '../../lib/stats';
 import { ExpandableGraph } from '../common/ExpandableGraph';
 
 interface ResponseTimesProps {
-    data: JtlRow[];
+    percentilesData: any[];
+    distributionData: any[];
+    comparisonData: any[];
     selectedLabels: string[];
     colors: string[];
 }
 
-export const ResponseTimes: React.FC<ResponseTimesProps> = ({ data, selectedLabels, colors }) => {
+export const ResponseTimes: React.FC<ResponseTimesProps> = ({
+    percentilesData,
+    distributionData,
+    comparisonData,
+    selectedLabels,
+    colors
+}) => {
+    // Props are now pre-calculated by the worker
+    if (!percentilesData || percentilesData.length === 0) {
+        return <div className="p-8 text-center text-muted-foreground">No data available.</div>;
+    }
 
-    // Percentiles Data (0 to 100)
-    const percentilesData = useMemo(() => {
-        const points = [];
-        for (let p = 0; p <= 100; p += 5) { // Step by 5 for performance
-            const point: any = { percentile: p };
-            selectedLabels.forEach(label => {
-                const labelRows = data.filter(r => r.label === label);
-                const times = labelRows.map(r => r.elapsed);
-                point[label] = calculatePercentile(times, p);
-            });
-            points.push(point);
-        }
-        return points;
-    }, [data, selectedLabels]);
-
-    // Distribution Data (Histogram)
-    const distributionData = useMemo(() => {
-        const allTimes = data.map(r => r.elapsed);
-        const min = _.min(allTimes) || 0;
-        const max = _.max(allTimes) || 0;
-        const bucketSize = (max - min) / 20; // 20 buckets
-
-        const buckets = Array.from({ length: 20 }, (_, i) => {
-            const start = min + i * bucketSize;
-            const end = start + bucketSize;
-            return {
-                range: `${Math.round(start)}-${Math.round(end)}`,
-                start,
-                end,
-                count: 0
-            };
-        });
-
-        data.forEach(row => {
-            const bucketIndex = Math.min(
-                Math.floor((row.elapsed - min) / bucketSize),
-                19
-            );
-            if (bucketIndex >= 0) {
-                buckets[bucketIndex].count++;
-            }
-        });
-
-        return buckets;
-    }, [data]);
-
-    // Comparison Data (Avg vs P90)
-    const comparisonData = useMemo(() => {
-        const grouped = _.groupBy(data, 'label');
-        return Object.entries(grouped).map(([label, rows]) => {
-            // Filter by selected labels if any are selected
-            if (selectedLabels.length > 0 && !selectedLabels.includes(label)) return null;
-
-            const times = rows.map(r => r.elapsed);
-            return {
-                label,
-                avg: _.mean(times),
-                p90: calculatePercentile(times, 90)
-            };
-        }).filter(Boolean); // Remove nulls
-    }, [data, selectedLabels]);
 
     return (
         <div className="space-y-8 animate-in fade-in duration-500">

@@ -16,7 +16,7 @@ export const calculateStdDev = (values: number[]) => {
     return Math.sqrt(avgSquareDiff);
 };
 
-export const calculateStats = (data: JtlRow[]): { summary: SummaryStats; labels: LabelStats[] } => {
+export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): { summary: SummaryStats; labels: LabelStats[] } => {
     const totalRequests = data.length;
     const errors = data.filter(row => !row.success).length;
     const errorRate = (errors / totalRequests) * 100;
@@ -34,6 +34,34 @@ export const calculateStats = (data: JtlRow[]): { summary: SummaryStats; labels:
     const durationSeconds = (maxTime - minTime) / 1000;
     const throughput = durationSeconds > 0 ? totalRequests / durationSeconds : 0;
 
+    // Calculate Max Users (Distributed Support)
+    let maxUsers = 0;
+
+    if (isDistributed) {
+        // Attempt to group by hostname first
+        let injectorGroups = _.groupBy(data, row => row.hostname);
+
+        // If no valid hostname (all "undefined"), try to regex threadName
+        if (Object.keys(injectorGroups).length === 1 && Object.keys(injectorGroups)[0] === 'undefined') {
+            injectorGroups = _.groupBy(data, row => {
+                const match = row.threadName?.match(/^(.+?)-/);
+                return match ? match[1] : 'unknown';
+            });
+        }
+
+        maxUsers = Object.values(injectorGroups).reduce((sum, rows) => {
+            const nodeMax = _.maxBy(rows, 'allThreads')?.allThreads || 0;
+            return sum + nodeMax;
+        }, 0);
+    } else {
+        // Single mode: Simple max of allThreads
+        maxUsers = _.maxBy(data, 'allThreads')?.allThreads || 0;
+    }
+
+    const startTime = minTime;
+    const endTime = maxTime;
+    const duration = durationSeconds;
+
     const summary: SummaryStats = {
         totalRequests,
         errorRate,
@@ -43,7 +71,11 @@ export const calculateStats = (data: JtlRow[]): { summary: SummaryStats; labels:
         p99,
         throughput,
         stdDev,
-        errors: _.countBy(data.filter(row => !row.success), 'responseCode')
+        errors: _.countBy(data.filter(row => !row.success), 'responseCode'),
+        startTime,
+        endTime,
+        duration,
+        maxUsers
     };
 
     const groupedByLabel = _.groupBy(data, 'label');
@@ -169,4 +201,61 @@ export const aggregateByTime = (data: JtlRow[], granularity: number, isDistribut
 
         return point;
     }).sort((a, b) => a.time - b.time);
+};
+export const calculateResponseTimeDetails = (data: JtlRow[], selectedLabels: string[] = []) => {
+    // 1. Percentiles Curve
+    const percentilesData = [];
+    const labelsToUse = selectedLabels.length > 0
+        ? selectedLabels
+        : _.uniq(data.map(r => r.label));
+
+    for (let p = 0; p <= 100; p += 5) {
+        const point: any = { percentile: p };
+        labelsToUse.forEach(label => {
+            const labelRows = data.filter(r => r.label === label);
+            const times = labelRows.map(r => r.elapsed);
+            point[label] = calculatePercentile(times, p);
+        });
+        percentilesData.push(point);
+    }
+
+    // 2. Distribution (Histogram)
+    const allTimes = data.map(r => r.elapsed);
+    const min = _.min(allTimes) || 0;
+    const max = _.max(allTimes) || 0;
+    const bucketSize = (max - min) / 20 || 1; // Avoid division by zero
+
+    const distributionData = Array.from({ length: 20 }, (_, i) => {
+        const start = min + i * bucketSize;
+        const end = start + bucketSize;
+        return {
+            range: `${Math.round(start)}-${Math.round(end)}`,
+            start,
+            end,
+            count: 0
+        };
+    });
+
+    data.forEach(row => {
+        const bucketIndex = Math.min(
+            Math.floor((row.elapsed - min) / bucketSize),
+            19
+        );
+        if (bucketIndex >= 0) {
+            distributionData[bucketIndex].count++;
+        }
+    });
+
+    // 3. Comparison (Avg vs P90)
+    const comparisonData = labelsToUse.map(label => {
+        const rows = data.filter(r => r.label === label);
+        const times = rows.map(r => r.elapsed);
+        return {
+            label,
+            avg: _.mean(times),
+            p90: calculatePercentile(times, 90)
+        };
+    });
+
+    return { percentilesData, distributionData, comparisonData };
 };

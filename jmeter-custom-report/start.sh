@@ -24,6 +24,8 @@ fuser -k 5173/tcp >/dev/null 2>&1
 
 # Start InfluxDB
 echo "Starting InfluxDB..."
+export UID=$(id -u)
+export GID=$(id -g)
 $DOCKER_COMPOSE up -d
 
 # Wait for InfluxDB

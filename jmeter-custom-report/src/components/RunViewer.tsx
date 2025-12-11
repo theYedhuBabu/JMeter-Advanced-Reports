@@ -9,7 +9,7 @@ import { Throughput } from './sections/Throughput';
 import { ResponseTimes } from './sections/ResponseTimes';
 import { Errors } from './sections/Errors';
 import type { JtlRow } from '../types';
-import { calculateStats } from '../lib/stats';
+import { calculateStats, aggregateByTime, calculateResponseTimeDetails } from '../lib/stats';
 import { cn } from '../lib/utils';
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
@@ -29,6 +29,18 @@ export function RunViewer() {
 
     const stats = useMemo(() => data ? calculateStats(data) : { summary: null, labels: [] }, [data]);
 
+    // Calculate aggregated data for graphs (client-side for RunViewer)
+    const graphData = useMemo(() => {
+        if (!data || data.length === 0) return [];
+        return aggregateByTime(data, granularity, isDistributed, timezone);
+    }, [data, granularity, isDistributed, timezone]);
+
+    // Calculate Response Time Details
+    const rtDetails = useMemo(() => {
+        if (!data || data.length === 0) return { percentilesData: [], distributionData: [], comparisonData: [] };
+        return calculateResponseTimeDetails(data, selectedLabels);
+    }, [data, selectedLabels]);
+
     // Initialize selected labels
     useMemo(() => {
         if (selectedLabels.length === 0 && stats.labels.length > 0) {
@@ -43,21 +55,22 @@ export function RunViewer() {
         const worker = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
 
         worker.onmessage = (e) => {
-            const { type, data, isDistributed, error } = e.data;
+            const { type, payload } = e.data;
 
-            if (type === 'complete') {
+            if (type === 'PARSE_COMPLETE') {
+                const { data, isDistributed } = payload;
                 setIsDistributed(isDistributed);
                 setData(data);
                 setLoading(false);
                 worker.terminate();
-            } else if (type === 'error') {
-                console.error('Error parsing file:', error);
+            } else if (type === 'ERROR') {
+                console.error('Error parsing file:', payload);
                 setLoading(false);
                 worker.terminate();
             }
         };
 
-        worker.postMessage({ file });
+        worker.postMessage({ type: 'PARSE_FILE', payload: { file } });
     };
 
     const toggleDarkMode = () => {
@@ -209,25 +222,30 @@ export function RunViewer() {
 
             {currentSection === 'dashboard' && <Dashboard data={data} timezone={timezone} />}
             {currentSection === 'over-time' && <OverTime
-                data={data}
+                data={graphData}
                 granularity={granularity}
                 setGranularity={setGranularity}
                 selectedLabels={selectedLabels}
                 colors={COLORS}
-                isDistributed={isDistributed}
                 timezone={timezone}
                 setTimezone={setTimezone}
             />}
             {currentSection === 'throughput' && <Throughput
-                data={data}
+                data={graphData}
                 granularity={granularity}
                 setGranularity={setGranularity}
                 timezone={timezone}
                 setTimezone={setTimezone}
             />}
-            {currentSection === 'response-times' && <ResponseTimes data={data} selectedLabels={selectedLabels} colors={COLORS} />}
+            {currentSection === 'response-times' && <ResponseTimes
+                percentilesData={rtDetails.percentilesData}
+                distributionData={rtDetails.distributionData}
+                comparisonData={rtDetails.comparisonData}
+                selectedLabels={selectedLabels}
+                colors={COLORS}
+            />}
             {currentSection === 'errors' && <Errors
-                data={data}
+                data={graphData}
                 granularity={granularity}
                 setGranularity={setGranularity}
                 selectedLabels={selectedLabels}

@@ -1,14 +1,13 @@
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, type Run } from '../services/api';
 import { ArrowLeft, ArrowDown, ArrowUp, Minus, Activity, List, Settings } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { calculateStats, getInjectorKey } from '../lib/stats';
-import type { JtlRow } from '../types';
 import { cn } from '../lib/utils';
 import { ExpandableGraph } from './common/ExpandableGraph';
 import _ from 'lodash';
+import Worker from '../worker?worker';
 
 export function CompareRuns() {
     const { projectId } = useParams<{ projectId: string }>();
@@ -16,8 +15,31 @@ export function CompareRuns() {
     const [baselineId, setBaselineId] = useState<string>('');
     const [challengerId, setChallengerId] = useState<string>('');
 
-    const [baselineData, setBaselineData] = useState<JtlRow[] | null>(null);
-    const [challengerData, setChallengerData] = useState<JtlRow[] | null>(null);
+    // Worker State
+    const workerRef = useRef<Worker | null>(null);
+    const [stats, setStats] = useState<{ baseline: any, challenger: any } | null>(null);
+    const [graphData, setGraphData] = useState<any[]>([]);
+
+    // Initialize Worker
+    useEffect(() => {
+        workerRef.current = new Worker();
+        workerRef.current.onmessage = (e) => {
+            const { type, payload } = e.data;
+            if (type === 'COMPARE_STATS_RESULT') {
+                setStats(payload);
+                setLoading(false);
+            } else if (type === 'COMPARE_GRAPH_RESULT') {
+                setGraphData(payload);
+            } else if (type === 'ERROR') {
+                console.error('Worker Error:', payload);
+                setLoading(false);
+            }
+        };
+
+        return () => {
+            workerRef.current?.terminate();
+        };
+    }, []);
 
     const [loading, setLoading] = useState(false);
     const [activeTab, setActiveTab] = useState<'summary' | 'detailed'>('summary');
@@ -44,46 +66,33 @@ export function CompareRuns() {
                     api.fetchRunData(projectId, baselineId),
                     api.fetchRunData(projectId, challengerId)
                 ]);
-                setBaselineData(base);
-                setChallengerData(chall);
+
+                // Send raw data to worker
+                workerRef.current?.postMessage({
+                    type: 'INITIALIZE_COMPARE_DATA',
+                    payload: { baseline: base, challenger: chall }
+                });
+
+                // Trigger Initial Stats Logic
+                workerRef.current?.postMessage({
+                    type: 'CALCULATE_COMPARE_STATS',
+                    payload: { selectedLabel, isDistributed }
+                });
+
+                // Trigger Initial Graph Logic
+                workerRef.current?.postMessage({
+                    type: 'AGGREGATE_COMPARE_GRAPH',
+                    payload: { granularity, isDistributed, selectedLabel, timezone }
+                });
+
             } catch (error) {
                 console.error('Error fetching comparison data:', error);
-            } finally {
                 setLoading(false);
             }
         };
 
         fetchData();
     }, [baselineId, challengerId, projectId]);
-
-    // Filter data based on selected label (for Detailed tab)
-    const filteredBaselineData = useMemo(() => {
-        if (!baselineData) return null;
-        if (selectedLabel === 'all') return baselineData;
-        return baselineData.filter(d => d.label === selectedLabel);
-    }, [baselineData, selectedLabel]);
-
-    const filteredChallengerData = useMemo(() => {
-        if (!challengerData) return null;
-        if (selectedLabel === 'all') return challengerData;
-        return challengerData.filter(d => d.label === selectedLabel);
-    }, [challengerData, selectedLabel]);
-
-    const stats = useMemo(() => {
-        if (!filteredBaselineData || !filteredChallengerData) return null;
-        return {
-            baseline: calculateStats(filteredBaselineData),
-            challenger: calculateStats(filteredChallengerData)
-        };
-    }, [filteredBaselineData, filteredChallengerData]);
-
-    const availableLabels = useMemo(() => {
-        if (!baselineData && !challengerData) return [];
-        const labels = new Set<string>();
-        baselineData?.forEach(d => labels.add(d.label));
-        challengerData?.forEach(d => labels.add(d.label));
-        return Array.from(labels).sort();
-    }, [baselineData, challengerData]);
 
     const getMetricDiff = (base: number, curr: number) => {
         const diff = curr - base;
@@ -114,61 +123,27 @@ export function CompareRuns() {
         );
     };
 
-    // Prepare Graph Data
-    const graphData = useMemo(() => {
-        if (!filteredBaselineData || !filteredChallengerData) return [];
-
-        // Helper to bucketize data
-        const bucketize = (data: JtlRow[], label: string) => {
-            if (data.length === 0) return [];
-            const start = data[0].timeStamp;
-
-            // Group by time bucket
-            const grouped = _.groupBy(data, d => Math.floor((d.timeStamp - start) / granularity) * granularity);
-
-            return Object.entries(grouped).map(([timeOffset, rows]) => {
-                const relTime = parseInt(timeOffset);
-                const bucketDuration = granularity / 1000; // seconds
-
-                // Calculate Active Threads
-                let avgThreads = 0;
-                if (isDistributed) {
-                    // In distributed mode, group by injector
-                    const byInjector = _.groupBy(rows, getInjectorKey);
-
-                    // DEBUG: Log injector keys
-                    if (Math.random() < 0.001) {
-                        console.log('CompareRuns Distributed Injectors:', Object.keys(byInjector));
-                    }
-                    avgThreads = _.sumBy(Object.values(byInjector), injectorRows => _.meanBy(injectorRows, 'allThreads') || 0);
-                } else {
-                    // In local mode, just take the average of all rows
-                    avgThreads = _.meanBy(rows, 'allThreads') || 0;
-                }
-
-                return {
-                    time: relTime / 1000, // seconds
-                    [`${label}_avg`]: _.meanBy(rows, 'elapsed') || 0,
-                    [`${label}_tps`]: rows.length / bucketDuration,
-                    [`${label}_err`]: rows.filter(r => !r.success).length,
-                    [`${label}_threads`]: avgThreads
-                };
+    // Re-trigger Calculations on Control Change
+    useEffect(() => {
+        if (workerRef.current && baselineId && challengerId) {
+            workerRef.current.postMessage({
+                type: 'CALCULATE_COMPARE_STATS',
+                payload: { selectedLabel, isDistributed }
             });
-        };
+            workerRef.current.postMessage({
+                type: 'AGGREGATE_COMPARE_GRAPH',
+                payload: { granularity, isDistributed, selectedLabel, timezone }
+            });
+        }
+    }, [granularity, isDistributed, selectedLabel, timezone, baselineId, challengerId]);
 
-        const baseBuckets = bucketize(filteredBaselineData, 'base');
-        const challBuckets = bucketize(filteredChallengerData, 'chall');
-
-        // Merge buckets
-        const allTimes = new Set([...baseBuckets.map(b => b.time), ...challBuckets.map(b => b.time)]);
-        const sortedTimes = Array.from(allTimes).sort((a, b) => a - b);
-
-        return sortedTimes.map(t => {
-            const base = baseBuckets.find(b => b.time === t) || {};
-            const chall = challBuckets.find(b => b.time === t) || {};
-            return { time: t, ...base, ...chall };
-        });
-    }, [filteredBaselineData, filteredChallengerData, granularity, isDistributed]);
+    const availableLabels = useMemo(() => {
+        if (!stats) return [];
+        const labels = new Set<string>();
+        stats.baseline?.labels?.forEach((l: any) => labels.add(l.label));
+        stats.challenger?.labels?.forEach((l: any) => labels.add(l.label));
+        return Array.from(labels).sort();
+    }, [stats]);
 
     // Derived Names for Legends
     const baselineName = useMemo(() => runs.find(r => r.run_id === baselineId)?.testName || 'Baseline', [runs, baselineId]);
@@ -276,7 +251,7 @@ export function CompareRuns() {
                     </div>
                 )}
 
-                {stats && filteredBaselineData && filteredChallengerData && (
+                {stats && stats.baseline && stats.challenger && (
                     <div className="space-y-8">
                         {/* Tabs */}
                         <div className="flex gap-4 border-b">

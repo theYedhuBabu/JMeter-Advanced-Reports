@@ -20,14 +20,18 @@ import _ from 'lodash';
 import type { JtlRow } from '../types';
 import { calculateStats, calculateStdDev, calculatePercentile, aggregateByTime } from '../lib/stats';
 import { cn } from '../lib/utils';
-import { Activity, AlertTriangle, Clock, BarChart3, Settings, Eye, EyeOff, Copy, ChevronUp, ChevronDown, ZoomOut } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, BarChart3, Settings, Eye, EyeOff, Copy, ChevronUp, ChevronDown, ZoomOut, Users, Calendar, Timer } from 'lucide-react';
 import { useGraphZoom } from '../hooks/useGraphZoom';
 import { GraphContainer } from './common/GraphContainer';
 
 interface DashboardProps {
     data: JtlRow[];
     timezone: string;
+    overrideStats?: { summary: any; labels: any[] }; // Stats from worker
+    graphData?: any[]; // Pre-aggregated data from worker
     runName?: string;
+    granularity?: number;
+    setGranularity?: (g: number) => void;
 }
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
@@ -82,12 +86,12 @@ const renderActiveShape = (props: any) => {
     // Calculate Callout Points
     const lineStartPoint = polarToCartesian(cx, cy, activeOuterRadius + 5, midAngle);
 
-    // Extend further out for better visibility
-    const labelRadius = outerRadius + radiusOffset + 60;
+    // Extend further out for better visibility, but reduced to prevent clipping
+    const labelRadius = outerRadius + radiusOffset + 40;
     const lineEndPoint = polarToCartesian(cx, cy, labelRadius, midAngle);
 
     // Horizontal line endpoint
-    const horizontalOffset = lineEndPoint.x > cx ? 35 : -35;
+    const horizontalOffset = lineEndPoint.x > cx ? 25 : -25;
     const horizontalEnd = { x: lineEndPoint.x + horizontalOffset, y: lineEndPoint.y };
 
     const textAnchor = lineEndPoint.x > cx ? 'start' : 'end';
@@ -169,8 +173,28 @@ const renderActiveShape = (props: any) => {
 
 type SortConfig = { key: string; direction: 'asc' | 'desc' } | null;
 
-export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName }) => {
-    const [granularity, setGranularity] = useState(1000);
+export const Dashboard: React.FC<DashboardProps> = ({
+    data,
+    timezone,
+    overrideStats,
+    graphData,
+    runName,
+    granularity: propGranularity,
+    setGranularity: propSetGranularity
+}) => {
+    // If overrideStats is provided, use it. Otherwise, calculate stats from data (fallback)
+    const stats = useMemo(() => {
+        if (overrideStats && overrideStats.summary) {
+            return overrideStats;
+        }
+        return calculateStats(data);
+    }, [data, overrideStats]);
+
+    // Use props if available, otherwise local state (for fallback/standalone usage)
+    const [localGranularity, setLocalGranularity] = useState(1000);
+    const granularity = propGranularity ?? localGranularity;
+    const setGranularity = propSetGranularity ?? setLocalGranularity;
+
     const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
     const [selectedPercentiles, setSelectedPercentiles] = useState<number[]>([90, 95, 99]);
     const [activeIndexStatus, setActiveIndexStatus] = useState<number | null>(null);
@@ -200,7 +224,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
         resetZoom
     } = useGraphZoom();
 
-    const stats = useMemo(() => calculateStats(data), [data]);
+    // Stats calculation moved to top of component
 
     useEffect(() => {
         if (selectedLabels.length === 0 && stats.labels.length > 0) {
@@ -209,8 +233,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
     }, [stats.labels, selectedLabels.length]);
 
     const timeSeriesData = useMemo(() => {
+        if (graphData && graphData.length > 0) return graphData;
         return aggregateByTime(data, granularity, false, timezone);
-    }, [data, granularity, timezone]);
+    }, [data, graphData, granularity, timezone]);
 
     const toggleLabel = (label: string) => {
         setSelectedLabels(prev =>
@@ -362,7 +387,38 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
         <div className="space-y-8 animate-in fade-in duration-500">
             {runName && (
                 <div className="bg-card border rounded-lg p-6 shadow-sm mb-4">
-                    <h1 className="text-3xl font-bold tracking-tight">{runName}</h1>
+                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                        <div>
+                            <h1 className="text-3xl font-bold tracking-tight mb-2">{runName}</h1>
+                            <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
+                                <span className="flex items-center gap-1.5 bg-muted/50 px-2 py-1 rounded">
+                                    <Calendar className="w-4 h-4" />
+                                    {new Date(stats.summary.startTime).toLocaleString('en-US', { timeZone: timezone === 'Local' ? undefined : timezone })}
+                                    {' - '}
+                                    {new Date(stats.summary.endTime).toLocaleString('en-US', { timeZone: timezone === 'Local' ? undefined : timezone })}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="flex gap-4">
+                            <div className="flex items-center gap-2 bg-primary/10 px-4 py-2 rounded-lg border border-primary/20">
+                                <Users className="w-5 h-5 text-primary" />
+                                <div>
+                                    <p className="text-xs font-medium text-muted-foreground uppercase">Max Users</p>
+                                    <p className="text-lg font-bold text-foreground">{stats.summary.maxUsers.toLocaleString()}</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2 bg-muted px-4 py-2 rounded-lg border">
+                                <Timer className="w-5 h-5 text-muted-foreground" />
+                                <div>
+                                    <p className="text-xs font-medium text-muted-foreground uppercase">Duration</p>
+                                    <p className="text-lg font-bold text-foreground">
+                                        {new Date(stats.summary.duration * 1000).toISOString().substr(11, 8)}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             )}
 
@@ -413,7 +469,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
                                         { name: 'Success', value: stats.summary.totalRequests - stats.summary.errorRate * stats.summary.totalRequests / 100 },
                                         { name: 'Error', value: stats.summary.errorRate * stats.summary.totalRequests / 100 }
                                     ]}
-                                    cx="30%"
+                                    cx="40%"
                                     cy="50%"
                                     innerRadius={50}
                                     outerRadius={60}
@@ -460,7 +516,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
                                     </defs>
                                     <Pie
                                         data={Object.entries(stats.summary.errors).map(([code, count]) => ({ name: code, value: count }))}
-                                        cx="30%"
+                                        cx="40%"
                                         cy="50%"
                                         innerRadius={45}
                                         outerRadius={80}
@@ -907,7 +963,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ data, timezone, runName })
                                                 <div className="flex flex-wrap gap-2">
                                                     {Object.entries(row.errors || {}).map(([code, count]) => (
                                                         <span key={code} className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-red-100 text-red-700 border border-red-200">
-                                                            Code {code}: <strong className="ml-1">{count}</strong>
+                                                            Code {code}: <strong className="ml-1">{String(count)}</strong>
                                                         </span>
                                                     ))}
                                                 </div>

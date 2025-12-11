@@ -35,6 +35,10 @@ export interface SummaryStats {
     throughput: number;
     stdDev: number;
     errors: Record<string, number>;
+    startTime: number;
+    endTime: number;
+    duration: number;
+    maxUsers: number;
 }
 
 export interface LabelStats {

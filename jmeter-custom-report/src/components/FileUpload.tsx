@@ -43,6 +43,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({ onFileUpload }) => {
                 className="hidden"
                 id="file-upload"
                 onChange={handleChange}
+                data-testid="file-upload-input"
             />
             <label htmlFor="file-upload" className="cursor-pointer flex flex-col items-center gap-2">
                 <div className="p-4 bg-primary/10 rounded-full">
