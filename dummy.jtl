@@ -1,0 +1,6 @@
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect
+1678886400000,100,Login,200,OK,Thread Group 1-1,text,true,,1000,500,1,1,http://example.com/login,90,0,10
+1678886401000,200,Search,200,OK,Thread Group 1-1,text,true,,1200,600,1,1,http://example.com/search,190,0,10
+1678886402000,150,Login,200,OK,Thread Group 1-1,text,true,,1100,550,1,1,http://example.com/login,140,0,10
+1678886403000,300,Checkout,200,OK,Thread Group 1-1,text,true,,1500,700,1,1,http://example.com/checkout,290,0,10
+1678886404000,120,Search,200,OK,Thread Group 1-1,text,true,,1150,580,1,1,http://example.com/search,110,0,10
