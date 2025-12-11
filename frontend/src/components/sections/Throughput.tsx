@@ -49,8 +49,8 @@ export const Throughput: React.FC<ThroughputProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'Hits/sec', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend verticalAlign="bottom" height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         <Area type="monotone" dataKey="throughput" stroke="#8884d8" fill="#8884d8" fillOpacity={0.3} name="Hits/sec" />
                     </AreaChart>
                 </ResponsiveContainer>
@@ -73,8 +73,8 @@ export const Throughput: React.FC<ThroughputProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend verticalAlign="bottom" height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         <Line type="monotone" dataKey="throughput" stroke="#10b981" dot={false} name="Total TPS" strokeWidth={2} />
                         <Line type="monotone" dataKey="errorRate" stroke="#ef4444" dot={false} name="Error Rate (%)" strokeWidth={2} />
                     </LineChart>

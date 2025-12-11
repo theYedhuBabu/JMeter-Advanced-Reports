@@ -13,7 +13,85 @@ self.onmessage = (e: MessageEvent) => {
     const { type, payload } = e.data;
 
     switch (type) {
+        case 'PARSE_FILE_STREAM': {
+            const { file } = payload;
+            let currentChunk: JtlRow[] = [];
+            let rowCount = 0;
+
+            // Store parser reference to resume later
+            const streamingConfig = {
+                header: true,
+                dynamicTyping: true,
+                skipEmptyLines: true,
+                step: (results: any, parser: any) => {
+                    const row = results.data;
+
+                    // Basic validation
+                    if (row.timeStamp && row.label) {
+                        currentChunk.push(row);
+                        rowCount++;
+                    }
+
+                    // Distributed mode detection on first few rows
+                    if (rowCount < 100 && currentChunk.length > 0) {
+                        // We could emit this early, or just wait. 
+                        // For simplicity, let's just let the frontend parse it implicitly or assume false for now.
+                        // Actually, we pass isDistributed in PARSE_COMPLETE in the non-streaming version.
+                        // Here, we can perhaps send it with the first chunk.
+                    }
+
+                    if (currentChunk.length >= 2000) {
+                        parser.pause();
+                        self.postMessage({
+                            type: 'PARSE_CHUNK',
+                            payload: {
+                                data: currentChunk,
+                                progress: 0 // Frontend calculates progress based on file size if possible, or we just send chunks
+                            }
+                        });
+                        currentChunk = [];
+                    }
+                },
+                complete: () => {
+                    // Send remaining
+                    if (currentChunk.length > 0) {
+                        self.postMessage({ type: 'PARSE_CHUNK', payload: { data: currentChunk } });
+                    }
+                    self.postMessage({ type: 'PARSE_COMPLETE', payload: { totalRows: rowCount } });
+                },
+                error: (error: any) => {
+                    self.postMessage({ type: 'ERROR', payload: error });
+                }
+            };
+
+            // We need to keep track of this parser to resume it
+            // Store it in a global or closure scope reachable by NEXT_CHUNK
+            // @ts-ignore
+            self.activeStreamingParser = null; // Reset
+
+            Papa.parse(file, {
+                ...streamingConfig,
+                step: (results: any, parser: any) => {
+                    // Capture parser instance securely
+                    // @ts-ignore
+                    if (!self.activeStreamingParser) self.activeStreamingParser = parser;
+                    streamingConfig.step(results, parser);
+                }
+            });
+            break;
+        }
+
+        case 'NEXT_CHUNK': {
+            // @ts-ignore
+            if (self.activeStreamingParser) {
+                // @ts-ignore
+                self.activeStreamingParser.resume();
+            }
+            break;
+        }
+
         case 'PARSE_FILE': {
+            // ... existing non-streaming implementation ...
             const { file } = payload;
             Papa.parse(file, {
                 header: true,
@@ -21,13 +99,12 @@ self.onmessage = (e: MessageEvent) => {
                 skipEmptyLines: true,
                 complete: (results) => {
                     const validData = (results.data as JtlRow[]).filter(row => row.timeStamp && row.label);
-
+                    // ... existing detection logic ...
                     // Auto-detect distributed mode
                     const sample = validData.slice(0, 100);
                     const hasHostname = sample.some(row => !!row.hostname);
                     const hasIPPrefix = sample.some(row => row.threadName && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(row.threadName));
                     const hasHyphenPrefix = sample.some(row => row.threadName && /^(.*?)-[a-zA-Z]/.test(row.threadName));
-
                     const isDistributed = hasHostname || hasIPPrefix || hasHyphenPrefix;
 
                     self.postMessage({ type: 'PARSE_COMPLETE', payload: { data: validData, isDistributed } });
@@ -42,6 +119,14 @@ self.onmessage = (e: MessageEvent) => {
         case 'INITIALIZE_DATA': {
             currentData = payload.data;
             // self.postMessage({ type: 'DATA_INITIALIZED' });
+            break;
+        }
+
+        case 'APPEND_DATA': {
+            const newData = payload.data;
+            if (newData && newData.length > 0) {
+                currentData = currentData.concat(newData);
+            }
             break;
         }
 

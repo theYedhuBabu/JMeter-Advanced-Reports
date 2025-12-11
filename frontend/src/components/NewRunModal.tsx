@@ -33,6 +33,7 @@ export function NewRunModal({ projectId, onClose, onSuccess }: NewRunModalProps)
 
         setStatus('parsing');
         setProgress(0);
+        setStats({ totalRows: 0, uploadedRows: 0 });
 
         // 1. Create Run Metadata (if not already created)
         let runId = createdRunId;
@@ -54,52 +55,71 @@ export function NewRunModal({ projectId, onClose, onSuccess }: NewRunModalProps)
             }
         }
 
-        // 2. Upload Raw File
+        // 2. Upload Raw File (Optional/Parallel - doing it first for simplicity)
         try {
             await api.uploadRunFile(projectId, runId!, file);
         } catch (err) {
             console.error('Failed to upload raw file:', err);
-            // Continue anyway? Or fail? Let's continue but warn.
         }
 
-        // 3. Parse and Upload Data in Batches
+        // 3. Parse and Upload Data in Streams
         workerRef.current = new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
 
         workerRef.current.onmessage = async (e) => {
             const { type, payload } = e.data;
 
-            if (type === 'PARSE_COMPLETE') {
+            if (type === 'PARSE_CHUNK') {
                 const { data } = payload;
-                const rows = data as JtlRow[];
-                setStats(prev => ({ ...prev, totalRows: rows.length }));
+                const chunkRows = data as JtlRow[];
+
                 setStatus('uploading');
 
-                // Batch upload
-                const BATCH_SIZE = 2000;
-                const totalBatches = Math.ceil(rows.length / BATCH_SIZE);
-
                 try {
-                    for (let i = 0; i < totalBatches; i++) {
-                        const batch = rows.slice(i * BATCH_SIZE, (i + 1) * BATCH_SIZE);
-                        await api.uploadRunData(projectId, runId!, batch);
+                    // Upload the chunk
+                    await api.uploadRunData(projectId, runId!, chunkRows);
 
-                        setStats(prev => ({ ...prev, uploadedRows: Math.min(rows.length, (i + 1) * BATCH_SIZE) }));
-                        setProgress(Math.round(((i + 1) / totalBatches) * 100));
-                    }
+                    setStats(prev => {
+                        const newUploaded = prev.uploadedRows + chunkRows.length;
+                        // Estimate progress based on file size if possible, or just raw count
+                        // Since we don't know total rows yet, we can't show perfect %, 
+                        // but we can show count.
+                        return { totalRows: prev.totalRows + chunkRows.length, uploadedRows: newUploaded };
+                    });
 
+                    // Update progress bar (Approximate based on file size vs bytes processed? Hard with parser. 
+                    // Let's just use an indeterminate or fake progress for now, or just show the count)
+                    // Or we could map uploadedRows to an estimated total.
+                    // For now, let's increment a small amount or rely on the text.
+                    setProgress(prev => Math.min(prev + 1, 95));
+
+                    // Request next chunk
+                    workerRef.current?.postMessage({ type: 'NEXT_CHUNK' });
+
+                } catch (err) {
+                    console.error('Error uploading chunk:', err);
+                    setStatus('error');
+                    setErrorMsg('Failed to upload data chunk');
+                    workerRef.current?.terminate();
+                }
+
+            } else if (type === 'PARSE_COMPLETE') {
+                setStats(prev => ({ ...prev, totalRows: prev.uploadedRows })); // Finalize count
+                setProgress(100);
+
+                // Recalculate metadata
+                try {
+                    await api.recalculateRun(projectId, runId!);
                     setStatus('complete');
                     setTimeout(() => {
                         onSuccess();
                         onClose();
                     }, 1500);
-
                 } catch (err) {
-                    console.error('Error uploading batches:', err);
-                    setStatus('error');
-                    setErrorMsg('Failed to upload data batches');
-                } finally {
-                    workerRef.current?.terminate();
+                    console.error('Error recalculating:', err);
+                    // Still success?
+                    setStatus('complete'); // Treat as complete but warn
                 }
+                workerRef.current?.terminate();
 
             } else if (type === 'ERROR') {
                 setStatus('error');
@@ -108,7 +128,8 @@ export function NewRunModal({ projectId, onClose, onSuccess }: NewRunModalProps)
             }
         };
 
-        workerRef.current.postMessage({ type: 'PARSE_FILE', payload: { file } });
+        // Start streaming
+        workerRef.current.postMessage({ type: 'PARSE_FILE_STREAM', payload: { file } });
     };
 
     return (

@@ -43,8 +43,8 @@ export const ResponseTimes: React.FC<ResponseTimesProps> = ({
                         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                         <XAxis dataKey="percentile" stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'Percentile', position: 'insideBottom', offset: -5 }} />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend height={100} wrapperStyle={{ overflowY: 'auto', height: '100px' }} />
                         {selectedLabels.map((label, i) => (
                             <Line
                                 key={label}
@@ -66,8 +66,8 @@ export const ResponseTimes: React.FC<ResponseTimesProps> = ({
                         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                         <XAxis dataKey="range" stroke="hsl(var(--muted-foreground))" fontSize={10} />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         <Bar dataKey="count" fill="#8884d8" name="Count" />
                     </BarChart>
                 </ResponsiveContainer>
@@ -80,8 +80,8 @@ export const ResponseTimes: React.FC<ResponseTimesProps> = ({
                         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                         <XAxis dataKey="label" stroke="hsl(var(--muted-foreground))" fontSize={12} />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         <Bar dataKey="avg" fill="#3b82f6" name="Average" />
                         <Bar dataKey="p90" fill="#f59e0b" name="90th Percentile" />
                     </BarChart>

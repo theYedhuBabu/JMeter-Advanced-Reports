@@ -8,10 +8,10 @@ import { Throughput } from './sections/Throughput';
 import { ResponseTimes } from './sections/ResponseTimes';
 import { Errors } from './sections/Errors';
 import { cn } from '../lib/utils';
-import { Settings, ArrowLeft } from 'lucide-react';
+import { Settings, ArrowLeft, RefreshCw } from 'lucide-react';
 
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
+import { COLORS } from '../lib/constants';
 
 export function RunAnalysis() {
     const { projectId, runId } = useParams<{ projectId: string; runId: string }>();
@@ -103,20 +103,82 @@ export function RunAnalysis() {
 
     const loadData = async (pid: string, rid: string) => {
         try {
-            console.log('[RunAnalysis] Fetching data...');
+            console.log('[RunAnalysis] Fetching run metadata...');
             setLoading(true);
-            const [rows, runs] = await Promise.all([
-                api.fetchRunData(pid, rid),
-                api.fetchRuns(pid)
-            ]);
-            console.log('[RunAnalysis] Data fetched', { rows: rows.length, runs: runs.length });
 
-            // Send data to worker
+            // 1. Fetch Basic Metadata (Run Name)
+            const runs = await api.fetchRuns(pid);
+            const currentRun = runs.find(r => r.run_id === rid);
+            if (currentRun) {
+                if (currentRun.testName) setRunName(currentRun.testName);
+            } else {
+                throw new Error('Run not found');
+            }
+
+            // 2. Clear Worker Data
             workerRef.current?.postMessage({
                 type: 'INITIALIZE_DATA',
-                payload: { data: rows }
+                payload: { data: [] }
             });
-            console.log('[RunAnalysis] Sent INITIALIZE_DATA to worker');
+
+            // 3. Fetch Actual Data Range (Source of Truth)
+            // This bypasses potentially corrupt metadata
+            const range = await api.fetchRunRange(pid, rid);
+
+            let startTime = range.startTime;
+            let endTime = range.endTime;
+
+            // Fallback for completely empty range or legacy runs without range
+            if (!startTime || !endTime) {
+                console.warn('Backend returned no range, using metadata/defaults');
+                startTime = currentRun.startTime || currentRun.timestamp;
+                endTime = currentRun.endTime || (startTime + ((currentRun.duration || 0) * 1000)) || Date.now();
+            }
+
+            console.log('[RunAnalysis] Data Range:', { startTime, endTime, duration: (endTime - startTime) / 1000 });
+
+            // 4. Parallel Chunk Fetching
+            const CHUNK_SIZE_MS = 2 * 60 * 1000; // 2 minutes chunks for better parallelism
+            const chunks: { start: number; end: number }[] = [];
+
+            if (startTime < endTime) {
+                for (let t = startTime; t < endTime; t += CHUNK_SIZE_MS) {
+                    chunks.push({
+                        start: t,
+                        end: Math.min(t + CHUNK_SIZE_MS, endTime)
+                    });
+                }
+            } else {
+                // Fallback: just try to fetch without range if valid range checks failed
+                chunks.push({ start: 0, end: 0 }); // Special case: fetch all? No API supports query param absence.
+                // Actually fetchRunRange should cover us.
+            }
+
+            // Fetch chunks with concurrency limit
+            const CONCURRENCY = 6;
+
+            // Helper to process a batch of promises
+            for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+                const batch = chunks.slice(i, i + CONCURRENCY);
+                console.log(`[RunAnalysis] Fetching batch ${i / CONCURRENCY + 1}/${Math.ceil(chunks.length / CONCURRENCY)}. Chunks: ${batch.length}`);
+
+                const promises = batch.map(chunk =>
+                    api.fetchRunData(pid, rid, chunk.start, chunk.end)
+                        .then(rows => {
+                            if (rows.length > 0) {
+                                workerRef.current?.postMessage({
+                                    type: 'APPEND_DATA',
+                                    payload: { data: rows }
+                                });
+                            }
+                        })
+                        .catch(err => console.error('Chunk fetch failed:', chunk, err))
+                );
+
+                await Promise.all(promises);
+            }
+
+            console.log('[RunAnalysis] All data loaded.');
 
             // Trigger initial stats calculation
             setAnalyzing(true);
@@ -128,14 +190,24 @@ export function RunAnalysis() {
                 payload: { granularity, isDistributed, timezone }
             });
 
-            const currentRun = runs.find(r => r.run_id === rid);
-            if (currentRun?.testName) {
-                setRunName(currentRun.testName);
-            }
         } catch (err) {
             console.error('Error loading run data:', err);
             setError('Failed to load run data');
         } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleRecalculate = async () => {
+        if (!projectId || !runId) return;
+        try {
+            setLoading(true);
+            await api.recalculateRun(projectId, runId);
+            // Reload data
+            await loadData(projectId, runId);
+        } catch (err) {
+            console.error('Recalculate failed:', err);
+            setError('Failed to recalculate metadata');
             setLoading(false);
         }
     };
@@ -249,6 +321,15 @@ export function RunAnalysis() {
                         </div>
 
                         <div className="flex items-center gap-4">
+                            <button
+                                onClick={handleRecalculate}
+                                className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium bg-secondary text-secondary-foreground rounded hover:bg-secondary/80 transition-colors"
+                                title="Recalculate metadata matching true data range"
+                            >
+                                <RefreshCw className="w-4 h-4" />
+                                Fix Data Range
+                            </button>
+
                             <div className="flex items-center gap-2">
                                 <span className="font-medium">Timezone:</span>
                                 <select

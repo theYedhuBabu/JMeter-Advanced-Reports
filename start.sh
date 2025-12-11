@@ -17,15 +17,21 @@ fi
 
 echo "Using: $DOCKER_COMPOSE"
 
-# Kill existing processes on ports 3000 and 5173 to avoid conflicts
+# Kill existing processes on ports 3000, 5173, and 8086 (InfluxDB)
 echo "Cleaning up old processes..."
 fuser -k 3000/tcp >/dev/null 2>&1
 fuser -k 5173/tcp >/dev/null 2>&1
+fuser -k 8086/tcp >/dev/null 2>&1
+
+# Stop known potential conflicting containers
+docker stop jmeter-custom-report-influxdb-1 2>/dev/null || true
+docker rm jmeter-custom-report-influxdb-1 2>/dev/null || true
 
 # Start InfluxDB
 echo "Starting InfluxDB..."
-export UID=$(id -u)
+export CURRENT_UID=$(id -u)
 export GID=$(id -g)
+$DOCKER_COMPOSE down 2>/dev/null || true
 $DOCKER_COMPOSE up -d
 
 # Wait for InfluxDB

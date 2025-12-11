@@ -12,7 +12,7 @@ import type { JtlRow } from '../types';
 import { calculateStats, aggregateByTime, calculateResponseTimeDetails } from '../lib/stats';
 import { cn } from '../lib/utils';
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
+import { COLORS } from '../lib/constants';
 
 export function RunViewer() {
     const [data, setData] = useState<JtlRow[] | null>(null);
@@ -133,6 +133,8 @@ export function RunViewer() {
             toggleDarkMode={toggleDarkMode}
             fileName={fileName}
             onNewFile={() => setData(null)}
+            backLink="/"
+            backLabel="Back to Home"
         >
             {/* Global Controls for Graphs */}
             <div className="bg-card border rounded-lg p-4 mb-6 flex flex-col gap-4 sticky top-0 z-10 shadow-md">

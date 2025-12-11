@@ -1,5 +1,5 @@
 const API_URL = 'http://localhost:3000';
-    
+
 export interface Project {
     id: string;
     name: string;
@@ -13,6 +13,8 @@ export interface Run {
     environment?: string;
     duration?: number;
     users?: number;
+    startTime?: number;
+    endTime?: number;
 }
 
 export const api = {
@@ -48,8 +50,12 @@ export const api = {
         return response.json();
     },
 
-    async fetchRunData(projectId: string, runId: string): Promise<any[]> {
-        const response = await fetch(`${API_URL}/projects/${projectId}/runs/${runId}/data`);
+    async fetchRunData(projectId: string, runId: string, start?: number, end?: number): Promise<any[]> {
+        let url = `${API_URL}/projects/${projectId}/runs/${runId}/data`;
+        if (start !== undefined && end !== undefined) {
+            url += `?start=${start}&end=${end}`;
+        }
+        const response = await fetch(url);
         if (!response.ok) throw new Error('Failed to fetch run data');
         return response.json();
     },
@@ -88,5 +94,22 @@ export const api = {
             method: 'DELETE',
         });
         if (!response.ok) throw new Error('Failed to delete run');
+    },
+
+    async recalculateRun(projectId: string, runId: string): Promise<any> {
+        const response = await fetch(`${API_URL}/projects/${projectId}/runs/${runId}/recalculate`, {
+            method: 'POST',
+        });
+        if (!response.ok) throw new Error('Failed to recalculate run metadata');
+        return response.json();
+    },
+
+    async fetchRunRange(projectId: string, runId: string): Promise<{ startTime: number; endTime: number; duration: number }> {
+        const response = await fetch(`${API_URL}/projects/${projectId}/runs/${runId}/range`);
+        if (!response.ok) {
+            console.warn('Failed to fetch run range, falling back to metadata');
+            return { startTime: 0, endTime: 0, duration: 0 };
+        }
+        return response.json();
     }
 };

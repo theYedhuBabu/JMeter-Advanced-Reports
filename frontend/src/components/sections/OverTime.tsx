@@ -57,8 +57,12 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend
+                            height={100}
+                            wrapperStyle={{ overflowY: 'auto', height: '100px' }}
+                            verticalAlign="bottom"
+                        />
                         {selectedLabels.map((label, i) => (
                             <Line
                                 key={label}
@@ -92,8 +96,12 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend
+                            height={60}
+                            wrapperStyle={{ overflowY: 'auto', height: '60px' }}
+                            verticalAlign="bottom"
+                        />
                         <Line type="monotone" dataKey="avgThreads" stroke="#8884d8" dot={false} name="Active Threads" strokeWidth={2} />
                     </LineChart>
                 </ResponsiveContainer>
@@ -116,8 +124,12 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'Bytes/sec', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend
+                            height={60}
+                            wrapperStyle={{ overflowY: 'auto', height: '60px' }}
+                            verticalAlign="bottom"
+                        />
                         <Line type="monotone" dataKey="avgBytes" stroke="#10b981" dot={false} name="Bytes Received/sec" strokeWidth={2} />
                         <Line type="monotone" dataKey="avgSentBytes" stroke="#3b82f6" dot={false} name="Bytes Sent/sec" strokeWidth={2} />
                     </LineChart>
@@ -141,8 +153,12 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend
+                            height={100}
+                            wrapperStyle={{ overflowY: 'auto', height: '100px' }}
+                            verticalAlign="bottom"
+                        />
                         {selectedLabels.map((label, i) => (
                             <Line
                                 key={label}
@@ -176,8 +192,12 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend
+                            height={100}
+                            wrapperStyle={{ overflowY: 'auto', height: '100px' }}
+                            verticalAlign="bottom"
+                        />
                         {selectedLabels.map((label, i) => (
                             <Line
                                 key={label}

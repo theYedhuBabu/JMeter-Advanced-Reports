@@ -50,8 +50,7 @@ interface DashboardProps {
     setGranularity?: (g: number) => void;
 }
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
-const ERROR_COLORS = ['#ED5B54', '#D94C46', '#C63D38', '#B22E2A', '#9E1E1C', '#8B0F0E', '#770000'];
+import { COLORS, ERROR_COLORS } from '../lib/constants';
 const AVAILABLE_PERCENTILES = [10, 25, 50, 75, 90, 95, 99];
 
 // Helper for polar to cartesian

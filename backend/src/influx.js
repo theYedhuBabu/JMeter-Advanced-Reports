@@ -6,7 +6,7 @@ const url = process.env.INFLUX_URL;
 const token = process.env.INFLUX_TOKEN;
 const org = process.env.INFLUX_ORG;
 
-const client = new InfluxDB({ url, token });
+const client = new InfluxDB({ url, token, timeout: 600000 }); // 10 minutes timeout
 const queryApi = client.getQueryApi(org);
 const writeApi = client.getWriteApi(org, process.env.INFLUX_BUCKET);
 
@@ -18,7 +18,7 @@ const writeApi = client.getWriteApi(org, process.env.INFLUX_BUCKET);
 const { BucketsAPI } = require('@influxdata/influxdb-client-apis');
 const bucketsApi = new BucketsAPI(client);
 
-async function createProjectBucket(projectId) {
+async function createProjectBucket(projectId, projectName) {
     const bucketName = `jmeter_${projectId}`;
     try {
         // Check if bucket exists
@@ -44,10 +44,11 @@ async function createProjectBucket(projectId) {
             body: {
                 orgID,
                 name: bucketName,
+                description: projectName, // Store project name in description
                 retentionRules: [] // Infinite retention
             }
         });
-        console.log(`Created bucket ${bucketName}`);
+        console.log(`Created bucket ${bucketName} for project ${projectName}`);
         return bucket;
     } catch (error) {
         console.error('Error creating bucket:', error);
@@ -64,7 +65,7 @@ async function listProjects() {
             .map(b => ({
                 id: b.name.replace('jmeter_', ''),
                 bucketId: b.id,
-                name: b.name
+                name: b.description || b.name.replace('jmeter_', '') // Use description as name, fallback to ID
             }));
     } catch (error) {
         console.error('Error listing projects:', error);
@@ -74,31 +75,35 @@ async function listProjects() {
 
 async function writeRunData(projectId, runId, rows) {
     const bucket = `jmeter_${projectId}`;
-    const writeApi = client.getWriteApi(process.env.INFLUX_ORG, bucket, 'ms'); // ms precision
+    // Change precision to 'ns' (nanoseconds) to allow for high-throughput uniqueness
+    const writeApi = client.getWriteApi(process.env.INFLUX_ORG, bucket, 'ns');
 
     try {
         const points = rows.map(row => {
             // JTL row format: timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect
-            // We need to handle potential missing fields or different naming conventions.
-            // Assuming the row object keys match standard JTL CSV headers (camelCase or as parsed by PapaParse).
 
-            const timestamp = new Date(Number(row.timeStamp));
+            const timestampMs = Number(row.timeStamp);
+            // Convert to nanoseconds (x 1,000,000)
+            const timestampNs = BigInt(timestampMs) * 1000000n;
+            // Add random jitter (0-999999 ns) to ensure uniqueness for points in same ms
+            const jitter = BigInt(Math.floor(Math.random() * 1000000));
+            const uniqueTimestamp = timestampNs + jitter;
 
             const point = new Point('jtl_data')
                 .tag('run_id', runId)
                 .tag('label', row.label || 'unknown')
                 .tag('success', String(row.success))
                 .tag('responseCode', String(row.responseCode))
-                .tag('hostname', row.hostname || '') // Add hostname tag
-                .stringField('threadName', row.threadName || '') // Add threadName field (or tag if low cardinality, but field is safer)
+                .tag('hostname', row.hostname || '')
+                .stringField('threadName', row.threadName || '')
                 .floatField('elapsed', Number(row.elapsed) || 0)
                 .floatField('latency', Number(row.Latency) || 0)
                 .floatField('connect', Number(row.Connect) || 0)
                 .floatField('bytes', Number(row.bytes) || 0)
                 .floatField('sentBytes', Number(row.sentBytes) || 0)
                 .intField('allThreads', Number(row.allThreads) || 0)
-                .stringField('url', row.URL || row.url || '') // Add URL field
-                .timestamp(timestamp);
+                .stringField('url', row.URL || row.url || '')
+                .timestamp(uniqueTimestamp); // Use BigInt nanosecond timestamp
 
             return point;
         });

@@ -17,24 +17,41 @@ export const calculateStdDev = (values: number[]) => {
 };
 
 export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): { summary: SummaryStats; labels: LabelStats[] } => {
-    const totalRequests = data.length;
-    const errors = data.filter(row => !row.success).length;
-    const errorRate = (errors / totalRequests) * 100;
-    const responseTimes = data.map(row => row.elapsed);
-    const avgResponseTime = _.mean(responseTimes);
+    // JMeter HTML Report Logic: Filter out Transaction Controllers from Summary
+    // 1. Check URL (heuristic: leaf samples usually have a URL, controllers do not)
+    // 2. Check Response Message (Standard JMeter Transaction Controller message starts with "Number of samples in transaction")
+    const validSamples = data.filter(row => {
+        const isTransactionController = row.responseMessage && row.responseMessage.startsWith('Number of samples in transaction');
+        const hasUrl = row.url && row.url.trim() !== '' && row.url !== 'null';
+
+        // If it explicitly looks like a transaction controller, exclude it.
+        if (isTransactionController) return false;
+
+        // Otherwise, enforce URL presence (unless we want to support non-HTTP samplers without URLs later)
+        return hasUrl;
+    });
+
+    // Fallback: If filtering removes everything (e.g. non-HTTP test), use all data to avoid 0 stats
+    const summaryData = validSamples.length > 0 ? validSamples : data;
+
+    const totalRequests = summaryData.length;
+    const errors = summaryData.filter(row => !row.success).length;
+    const errorRate = totalRequests > 0 ? (errors / totalRequests) * 100 : 0;
+    const responseTimes = summaryData.map(row => row.elapsed);
+    const avgResponseTime = responseTimes.length > 0 ? _.mean(responseTimes) : 0;
     const p90 = calculatePercentile(responseTimes, 90);
     const p95 = calculatePercentile(responseTimes, 95);
     const p99 = calculatePercentile(responseTimes, 99);
     const stdDev = calculateStdDev(responseTimes);
 
     // Throughput (requests per second)
-    // Find time range
+    // Find time range from ALL data (to capture full test duration)
     const minTime = _.minBy(data, 'timeStamp')?.timeStamp || 0;
     const maxTime = _.maxBy(data, 'timeStamp')?.timeStamp || 0;
     const durationSeconds = (maxTime - minTime) / 1000;
     const throughput = durationSeconds > 0 ? totalRequests / durationSeconds : 0;
 
-    // Calculate Max Users (Distributed Support)
+    // Calculate Max Users (Distributed Support) - Use ALL data
     let maxUsers = 0;
 
     if (isDistributed) {
@@ -71,7 +88,7 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
         p99,
         throughput,
         stdDev,
-        errors: _.countBy(data.filter(row => !row.success), 'responseCode'),
+        errors: _.countBy(summaryData.filter(row => !row.success), 'responseCode'),
         startTime,
         endTime,
         duration,

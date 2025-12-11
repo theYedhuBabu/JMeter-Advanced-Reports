@@ -1,5 +1,6 @@
 import React from 'react';
-import { LayoutDashboard, Clock, Activity, BarChart2, AlertOctagon, Moon, Sun, Upload } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { LayoutDashboard, Clock, Activity, BarChart2, AlertOctagon, Moon, Sun, Upload, ArrowLeft } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 interface LayoutProps {
@@ -10,6 +11,8 @@ interface LayoutProps {
     toggleDarkMode: () => void;
     fileName?: string;
     onNewFile: () => void;
+    backLink?: string;
+    backLabel?: string;
 }
 
 const SECTIONS = [
@@ -27,13 +30,21 @@ export const Layout: React.FC<LayoutProps> = ({
     darkMode,
     toggleDarkMode,
     fileName,
-    onNewFile
+    onNewFile,
+    backLink,
+    backLabel
 }) => {
     return (
         <div className="min-h-screen bg-background text-foreground flex">
             {/* Sidebar */}
             <aside className="w-64 border-r bg-card flex flex-col sticky top-0 h-screen">
                 <div className="p-6 border-b">
+                    {backLink && (
+                        <Link to={backLink} className="flex items-center text-sm text-muted-foreground hover:text-primary mb-4 transition-colors">
+                            <ArrowLeft className="w-4 h-4 mr-2" />
+                            {backLabel || 'Back'}
+                        </Link>
+                    )}
                     <h1 className="text-xl font-bold bg-gradient-to-r from-primary to-blue-600 bg-clip-text text-transparent">
                         JMeter Analytics -
                     </h1>

@@ -51,8 +51,8 @@ export const Errors: React.FC<ErrorsProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Legend verticalAlign="bottom" height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         {selectedLabels.map((label, i) => (
                             <Line
                                 key={label}
@@ -85,8 +85,12 @@ export const Errors: React.FC<ErrorsProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} />
-                        <Legend verticalAlign="bottom" height={36} />
+                        <Tooltip
+                            contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }}
+                            wrapperStyle={{ zIndex: 1000 }}
+                            formatter={(value: number) => Number(value).toFixed(2)}
+                        />
+                        <Legend verticalAlign="bottom" height={60} wrapperStyle={{ overflowY: 'auto', height: '60px' }} />
                         <Line type="monotone" dataKey="errorRate" stroke="#ef4444" dot={false} name="Total Error Rate %" strokeWidth={2} />
                     </LineChart>
                 </ResponsiveContainer>
