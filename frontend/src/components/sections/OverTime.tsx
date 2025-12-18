@@ -57,7 +57,11 @@ export const OverTime: React.FC<OverTimeProps> = ({
                             fontSize={12}
                         />
                         <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
-                        <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }} wrapperStyle={{ zIndex: 1000 }} />
+                        <Tooltip
+                            contentStyle={{ backgroundColor: 'hsl(var(--card))', borderColor: 'hsl(var(--border))' }}
+                            wrapperStyle={{ zIndex: 1000 }}
+                            formatter={(value: number, name: string) => [(value / 1000).toFixed(2) + 's', name]}
+                        />
                         <Legend
                             height={100}
                             wrapperStyle={{ overflowY: 'auto', height: '100px' }}

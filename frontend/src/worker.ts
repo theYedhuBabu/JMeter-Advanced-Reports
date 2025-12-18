@@ -156,8 +156,31 @@ self.onmessage = (e: MessageEvent) => {
         // --- CompareRuns Handlers ---
 
         case 'INITIALIZE_COMPARE_DATA': {
-            baselineData = payload.baseline;
-            challengerData = payload.challenger;
+            // If payload has data (legacy), use it. Otherwise just reset.
+            if (payload.baseline) baselineData = payload.baseline;
+            else baselineData = [];
+
+            if (payload.challenger) challengerData = payload.challenger;
+            else challengerData = [];
+            break;
+        }
+
+        case 'APPEND_COMPARE_DATA': {
+            const { type: target, data } = payload; // target: 'baseline' | 'challenger'
+            if (target === 'baseline') {
+                baselineData = baselineData.concat(data);
+            } else if (target === 'challenger') {
+                challengerData = challengerData.concat(data);
+            }
+            break;
+        }
+
+        case 'COMPARE_DATA_COMPLETE': {
+            // Trigger a recalc of everything now that we have full data
+            // We can reuse the existing logic by sending a self-message or just calling internal functions if we refactored.
+            // But for now, the Frontend usually triggers CALCULATE_... after loading.
+            // Let's just acknowledge or do nothing. The Frontend will call CALCULATE_COMPARE_STATS next.
+            self.postMessage({ type: 'COMPARE_DATA_LOADED' });
             break;
         }
 

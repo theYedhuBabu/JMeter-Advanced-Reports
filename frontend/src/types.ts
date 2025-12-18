@@ -29,6 +29,10 @@ export interface SummaryStats {
     totalRequests: number;
     errorRate: number;
     avgResponseTime: number;
+    p10?: number;
+    p25?: number;
+    p50?: number;
+    p75?: number;
     p90: number;
     p95: number;
     p99: number;
@@ -39,6 +43,12 @@ export interface SummaryStats {
     endTime: number;
     duration: number;
     maxUsers: number;
+    min?: number;
+    max?: number;
+    totalSentBytes: number;
+    totalReceivedBytes: number;
+    sentKBps: number;
+    receivedKBps: number;
 }
 
 export interface LabelStats {
@@ -48,6 +58,10 @@ export interface LabelStats {
     avg: number;
     min: number;
     max: number;
+    p10?: number;
+    p25?: number;
+    p50?: number;
+    p75?: number;
     p90: number;
     p95: number;
     p99: number;
@@ -58,4 +72,7 @@ export interface LabelStats {
     tps: number;
     sentKBps: number;
     receivedKBps: number;
+    sum: number;
+    sumOfSquares: number;
+    isValid: boolean;
 }

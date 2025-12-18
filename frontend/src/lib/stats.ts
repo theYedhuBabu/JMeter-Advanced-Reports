@@ -16,20 +16,23 @@ export const calculateStdDev = (values: number[]) => {
     return Math.sqrt(avgSquareDiff);
 };
 
-export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): { summary: SummaryStats; labels: LabelStats[] } => {
+// Helper to determine if a row is a valid sample (not a Transaction Controller)
+export const isValidSample = (row: JtlRow): boolean => {
     // JMeter HTML Report Logic: Filter out Transaction Controllers from Summary
     // 1. Check URL (heuristic: leaf samples usually have a URL, controllers do not)
     // 2. Check Response Message (Standard JMeter Transaction Controller message starts with "Number of samples in transaction")
-    const validSamples = data.filter(row => {
-        const isTransactionController = row.responseMessage && row.responseMessage.startsWith('Number of samples in transaction');
-        const hasUrl = row.url && row.url.trim() !== '' && row.url !== 'null';
+    const isTransactionController = row.responseMessage && row.responseMessage.startsWith('Number of samples in transaction');
+    const hasUrl = !!(row.url && row.url.trim() !== '' && row.url !== 'null');
 
-        // If it explicitly looks like a transaction controller, exclude it.
-        if (isTransactionController) return false;
+    // If it explicitly looks like a transaction controller, exclude it.
+    if (isTransactionController) return false;
 
-        // Otherwise, enforce URL presence (unless we want to support non-HTTP samplers without URLs later)
-        return hasUrl;
-    });
+    // Otherwise, enforce URL presence (unless we want to support non-HTTP samplers without URLs later)
+    return hasUrl;
+};
+
+export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): { summary: SummaryStats; labels: LabelStats[] } => {
+    const validSamples = data.filter(isValidSample);
 
     // Fallback: If filtering removes everything (e.g. non-HTTP test), use all data to avoid 0 stats
     const summaryData = validSamples.length > 0 ? validSamples : data;
@@ -39,10 +42,19 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
     const errorRate = totalRequests > 0 ? (errors / totalRequests) * 100 : 0;
     const responseTimes = summaryData.map(row => row.elapsed);
     const avgResponseTime = responseTimes.length > 0 ? _.mean(responseTimes) : 0;
+
+    // Calculate all percentiles
+    const p10 = calculatePercentile(responseTimes, 10);
+    const p25 = calculatePercentile(responseTimes, 25);
+    const p50 = calculatePercentile(responseTimes, 50);
+    const p75 = calculatePercentile(responseTimes, 75);
     const p90 = calculatePercentile(responseTimes, 90);
     const p95 = calculatePercentile(responseTimes, 95);
     const p99 = calculatePercentile(responseTimes, 99);
+
     const stdDev = calculateStdDev(responseTimes);
+    const min = _.min(responseTimes) || 0;
+    const max = _.max(responseTimes) || 0;
 
     // Throughput (requests per second)
     // Find time range from ALL data (to capture full test duration)
@@ -83,6 +95,10 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
         totalRequests,
         errorRate,
         avgResponseTime,
+        p10,
+        p25,
+        p50,
+        p75,
         p90,
         p95,
         p99,
@@ -92,10 +108,16 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
         startTime,
         endTime,
         duration,
-        maxUsers
+        maxUsers,
+        min,
+        max,
+        totalSentBytes: _.sumBy(summaryData, 'sentBytes') || 0,
+        totalReceivedBytes: _.sumBy(summaryData, 'bytes') || 0,
+        sentKBps: (_.sumBy(summaryData, 'sentBytes') / 1024) / (durationSeconds || 1),
+        receivedKBps: (_.sumBy(summaryData, 'bytes') / 1024) / (durationSeconds || 1)
     };
 
-    const groupedByLabel = _.groupBy(data, 'label');
+    const groupedByLabel = _.groupBy(data, 'label'); // Use all data for labels so Transaction Controllers appear in table
     const labels: LabelStats[] = Object.entries(groupedByLabel).map(([label, rows]) => {
         const times = rows.map(r => r.elapsed);
         const labelErrors = rows.filter(r => !r.success).length;
@@ -108,6 +130,10 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
             avg: _.mean(times),
             min: _.min(times) || 0,
             max: _.max(times) || 0,
+            p10: calculatePercentile(times, 10),
+            p25: calculatePercentile(times, 25),
+            p50: calculatePercentile(times, 50),
+            p75: calculatePercentile(times, 75),
             p90: calculatePercentile(times, 90),
             p95: calculatePercentile(times, 95),
             p99: calculatePercentile(times, 99),
@@ -117,7 +143,10 @@ export const calculateStats = (data: JtlRow[], isDistributed: boolean = false): 
             stdDev: calculateStdDev(times),
             tps: rows.length / labelDuration,
             sentKBps: (_.sumBy(rows, 'sentBytes') / 1024) / labelDuration,
-            receivedKBps: (_.sumBy(rows, 'bytes') / 1024) / labelDuration
+            receivedKBps: (_.sumBy(rows, 'bytes') / 1024) / labelDuration,
+            sum: _.sum(times),
+            sumOfSquares: _.sum(times.map(t => t * t)),
+            isValid: isValidSample(rows[0]) // Check if this label represents a valid sample (not a TC)
         };
     });
 
@@ -135,9 +164,12 @@ export const getInjectorKey = (row: JtlRow): string => {
 };
 
 export const aggregateByTime = (data: JtlRow[], granularity: number, isDistributed: boolean = false, timezone: string = 'Local') => {
-    if (!data.length) return [];
+    // Filter data first to exclude transaction controllers
+    const validData = data.filter(isValidSample);
 
-    const minTime = _.minBy(data, 'timeStamp')?.timeStamp || 0;
+    if (!validData.length) return [];
+
+    const minTime = _.minBy(data, 'timeStamp')?.timeStamp || 0; // Use original data for time range
     const maxTime = _.maxBy(data, 'timeStamp')?.timeStamp || 0;
     const duration = maxTime - minTime;
 
@@ -151,7 +183,7 @@ export const aggregateByTime = (data: JtlRow[], granularity: number, isDistribut
         effectiveGranularity = Math.ceil(effectiveGranularity / 100) * 100;
     }
 
-    const grouped = _.groupBy(data, (row) => {
+    const grouped = _.groupBy(validData, (row) => {
         return Math.floor((row.timeStamp - minTime) / effectiveGranularity) * effectiveGranularity;
     });
 

@@ -435,9 +435,10 @@ export function RunAnalysis() {
                 />}
 
                 {currentSection === 'response-times' && <ResponseTimes
-                    percentilesData={rtDetails.percentilesData}
-                    distributionData={rtDetails.distributionData}
-                    comparisonData={rtDetails.comparisonData}
+                    percentilesData={rtDetails?.percentilesData || []}
+                    distributionData={rtDetails?.distributionData || []}
+                    comparisonData={rtDetails?.comparisonData || []}
+                    graphData={graphData || []}
                     selectedLabels={selectedLabels}
                     colors={COLORS}
                 />}

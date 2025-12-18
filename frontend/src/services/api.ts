@@ -111,5 +111,40 @@ export const api = {
             return { startTime: 0, endTime: 0, duration: 0 };
         }
         return response.json();
+    },
+
+    async fetchRunDataInChunks(
+        projectId: string,
+        runId: string,
+        onChunk: (data: any[], progress: number) => void,
+        chunkSizeMinutes: number = 1
+    ): Promise<void> {
+        // 1. Get total time range
+        const { startTime, endTime } = await this.fetchRunRange(projectId, runId);
+        if (!startTime || !endTime) {
+            // Fallback to simple fetch if no range
+            const data = await this.fetchRunData(projectId, runId);
+            onChunk(data, 100);
+            return;
+        }
+
+        const duration = endTime - startTime;
+        const chunkMs = chunkSizeMinutes * 60 * 1000;
+        let currentStart = startTime;
+
+        while (currentStart < endTime) {
+            let currentEnd = currentStart + chunkMs;
+            if (currentEnd > endTime) currentEnd = endTime;
+
+            // Fetch chunk
+            const data = await this.fetchRunData(projectId, runId, currentStart, currentEnd);
+
+            // Calculate progress
+            const progress = Math.min(100, Math.round(((currentEnd - startTime) / duration) * 100));
+
+            onChunk(data, progress);
+
+            currentStart = currentEnd;
+        }
     }
 };

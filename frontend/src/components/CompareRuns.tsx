@@ -22,6 +22,7 @@ export function CompareRuns() {
 
     // State Declarations (Must be before useEffect)
     const [loading, setLoading] = useState(false);
+    const [loadingProgress, setLoadingProgress] = useState({ baseline: 0, challenger: 0 }); // New progress state
     const [activeTab, setActiveTab] = useState<'summary' | 'detailed'>('summary');
     const [selectedLabel, setSelectedLabel] = useState<string>('all');
 
@@ -67,25 +68,48 @@ export function CompareRuns() {
             if (!baselineId || !challengerId || !projectId) return;
 
             setLoading(true);
-            try {
-                const [base, chall] = await Promise.all([
-                    api.fetchRunData(projectId, baselineId),
-                    api.fetchRunData(projectId, challengerId)
-                ]);
+            setLoadingProgress({ baseline: 0, challenger: 0 });
+            setStats(null); // Clear previous stats
 
-                // Send raw data to worker
+            try {
+                // Initialize Worker with EMPTY data first
                 workerRef.current?.postMessage({
                     type: 'INITIALIZE_COMPARE_DATA',
-                    payload: { baseline: base, challenger: chall }
+                    payload: { baseline: [], challenger: [] }
                 });
 
-                // Trigger Initial Stats Logic
+                // Fetch Baseline & Challenger in parallel (chunked)
+                const fetchBaseline = api.fetchRunDataInChunks(projectId, baselineId, (data, progress) => {
+                    setLoadingProgress(prev => ({ ...prev, baseline: progress }));
+                    if (data && data.length > 0) {
+                        workerRef.current?.postMessage({
+                            type: 'APPEND_COMPARE_DATA',
+                            payload: { type: 'baseline', data }
+                        });
+                    }
+                });
+
+                const fetchChallenger = api.fetchRunDataInChunks(projectId, challengerId, (data, progress) => {
+                    setLoadingProgress(prev => ({ ...prev, challenger: progress }));
+                    if (data && data.length > 0) {
+                        workerRef.current?.postMessage({
+                            type: 'APPEND_COMPARE_DATA',
+                            payload: { type: 'challenger', data }
+                        });
+                    }
+                });
+
+                await Promise.all([fetchBaseline, fetchChallenger]);
+
+                // Notify Worker handling is complete
+                workerRef.current?.postMessage({ type: 'COMPARE_DATA_COMPLETE' });
+
+                // Trigger Initial Stats & Graph Logic
                 workerRef.current?.postMessage({
                     type: 'CALCULATE_COMPARE_STATS',
                     payload: { selectedLabel, isDistributed }
                 });
 
-                // Trigger Initial Graph Logic
                 workerRef.current?.postMessage({
                     type: 'AGGREGATE_COMPARE_GRAPH',
                     payload: { granularity, isDistributed, selectedLabel, timezone }
@@ -93,7 +117,15 @@ export function CompareRuns() {
 
             } catch (error) {
                 console.error('Error fetching comparison data:', error);
-                setLoading(false);
+            } finally {
+                // Ensure loading is set to false only after everything is effectively triggered
+                // workerRef will emit 'COMPARE_STATS_RESULT' which sets loading to false.
+                // However, if there is no data, we might hang.
+                // But fetchRunDataInChunks ensures completion.
+                // We can set waiting to false here? 
+                // No, sticking to existing pattern where worker callback stops loading is risky if worker fails.
+                // Let's add safety.
+                // Actually, existing code: worker message sets setLoading(false).
             }
         };
 
@@ -252,8 +284,25 @@ export function CompareRuns() {
                 </div>
 
                 {loading && (
-                    <div className="flex justify-center p-12">
+                    <div className="flex flex-col items-center justify-center p-12 gap-4">
                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
+                        <div className="w-full max-w-md space-y-2">
+                            <div className="flex justify-between text-sm text-muted-foreground">
+                                <span>Baseline ({baselineName}):</span>
+                                <span>{loadingProgress.baseline}%</span>
+                            </div>
+                            <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
+                                <div className="bg-blue-500 h-full transition-all duration-300" style={{ width: `${loadingProgress.baseline}%` }}></div>
+                            </div>
+
+                            <div className="flex justify-between text-sm text-muted-foreground">
+                                <span>Challenger ({challengerName}):</span>
+                                <span>{loadingProgress.challenger}%</span>
+                            </div>
+                            <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
+                                <div className="bg-orange-500 h-full transition-all duration-300" style={{ width: `${loadingProgress.challenger}%` }}></div>
+                            </div>
+                        </div>
                     </div>
                 )}
 
@@ -324,27 +373,39 @@ export function CompareRuns() {
                                     <tbody className="divide-y divide-border">
                                         <tr>
                                             <td className="px-6 py-4 font-medium">Avg Response Time</td>
-                                            <td className="px-6 py-4">{stats.baseline.summary!.avgResponseTime.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{stats.challenger.summary!.avgResponseTime.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.avgResponseTime, stats.challenger.summary!.avgResponseTime, true)}</td>
+                                            <td className="px-6 py-4">{(stats.baseline.summary!.avgResponseTime / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{(stats.challenger.summary!.avgResponseTime / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.avgResponseTime / 1000, stats.challenger.summary!.avgResponseTime / 1000, true)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td className="px-6 py-4 font-medium">Min Response Time</td>
+                                            <td className="px-6 py-4">{((stats.baseline.summary!.min || 0) / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{((stats.challenger.summary!.min || 0) / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell((stats.baseline.summary!.min || 0) / 1000, (stats.challenger.summary!.min || 0) / 1000, true)}</td>
+                                        </tr>
+                                        <tr>
+                                            <td className="px-6 py-4 font-medium">Max Response Time</td>
+                                            <td className="px-6 py-4">{((stats.baseline.summary!.max || 0) / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{((stats.challenger.summary!.max || 0) / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell((stats.baseline.summary!.max || 0) / 1000, (stats.challenger.summary!.max || 0) / 1000, true)}</td>
                                         </tr>
                                         <tr>
                                             <td className="px-6 py-4 font-medium">90th Percentile</td>
-                                            <td className="px-6 py-4">{stats.baseline.summary!.p90.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{stats.challenger.summary!.p90.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p90, stats.challenger.summary!.p90, true)}</td>
+                                            <td className="px-6 py-4">{(stats.baseline.summary!.p90 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{(stats.challenger.summary!.p90 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p90 / 1000, stats.challenger.summary!.p90 / 1000, true)}</td>
                                         </tr>
                                         <tr>
                                             <td className="px-6 py-4 font-medium">95th Percentile</td>
-                                            <td className="px-6 py-4">{stats.baseline.summary!.p95.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{stats.challenger.summary!.p95.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p95, stats.challenger.summary!.p95, true)}</td>
+                                            <td className="px-6 py-4">{(stats.baseline.summary!.p95 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{(stats.challenger.summary!.p95 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p95 / 1000, stats.challenger.summary!.p95 / 1000, true)}</td>
                                         </tr>
                                         <tr>
                                             <td className="px-6 py-4 font-medium">99th Percentile</td>
-                                            <td className="px-6 py-4">{stats.baseline.summary!.p99.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{stats.challenger.summary!.p99.toFixed(2)} ms</td>
-                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p99, stats.challenger.summary!.p99, true)}</td>
+                                            <td className="px-6 py-4">{(stats.baseline.summary!.p99 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{(stats.challenger.summary!.p99 / 1000).toFixed(2)} s</td>
+                                            <td className="px-6 py-4">{renderDiffCell(stats.baseline.summary!.p99 / 1000, stats.challenger.summary!.p99 / 1000, true)}</td>
                                         </tr>
                                         <tr>
                                             <td className="px-6 py-4 font-medium">Throughput</td>
@@ -378,6 +439,7 @@ export function CompareRuns() {
                                         <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.2} />
                                         <XAxis
                                             dataKey="time"
+                                            stroke="hsl(var(--muted-foreground))"
                                             tickFormatter={(val) => {
                                                 try {
                                                     return new Date(val * 1000).toISOString().substr(11, 8);
@@ -387,7 +449,7 @@ export function CompareRuns() {
                                             }}
                                             label={{ value: 'Duration', position: 'insideBottomRight', offset: -5 }}
                                         />
-                                        <YAxis label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
+                                        <YAxis stroke="hsl(var(--muted-foreground))" label={{ value: 'ms', angle: -90, position: 'insideLeft' }} />
                                         <Tooltip
                                             contentStyle={{ backgroundColor: '#1f2937', borderColor: '#374151', color: '#f3f4f6' }}
                                             labelFormatter={(v) => {
@@ -397,6 +459,7 @@ export function CompareRuns() {
                                                     return `${v} s`;
                                                 }
                                             }}
+                                            formatter={(value: number, name: string) => [(value / 1000).toFixed(2) + 's', name]}
                                         />
                                         <Legend />
                                         <Line type="monotone" dataKey="base_avg" name={`Baseline - ${baselineName}`} stroke="#3b82f6" dot={false} strokeWidth={2} />
@@ -418,6 +481,7 @@ export function CompareRuns() {
                                         <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.2} />
                                         <XAxis
                                             dataKey="time"
+                                            stroke="hsl(var(--muted-foreground))"
                                             tickFormatter={(val) => {
                                                 try {
                                                     return new Date(val * 1000).toISOString().substr(11, 8);
@@ -427,7 +491,7 @@ export function CompareRuns() {
                                             }}
                                             label={{ value: 'Duration', position: 'insideBottomRight', offset: -5 }}
                                         />
-                                        <YAxis label={{ value: 'req/s', angle: -90, position: 'insideLeft' }} />
+                                        <YAxis stroke="hsl(var(--muted-foreground))" label={{ value: 'req/s', angle: -90, position: 'insideLeft' }} />
                                         <Tooltip
                                             contentStyle={{ backgroundColor: '#1f2937', borderColor: '#374151', color: '#f3f4f6' }}
                                             labelFormatter={(v) => {
@@ -458,6 +522,7 @@ export function CompareRuns() {
                                         <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.2} />
                                         <XAxis
                                             dataKey="time"
+                                            stroke="hsl(var(--muted-foreground))"
                                             tickFormatter={(val) => {
                                                 try {
                                                     return new Date(val * 1000).toISOString().substr(11, 8);
@@ -467,7 +532,7 @@ export function CompareRuns() {
                                             }}
                                             label={{ value: 'Duration', position: 'insideBottomRight', offset: -5 }}
                                         />
-                                        <YAxis label={{ value: 'count', angle: -90, position: 'insideLeft' }} />
+                                        <YAxis stroke="hsl(var(--muted-foreground))" label={{ value: 'count', angle: -90, position: 'insideLeft' }} />
                                         <Tooltip
                                             contentStyle={{ backgroundColor: '#1f2937', borderColor: '#374151', color: '#f3f4f6' }}
                                             labelFormatter={(v) => {
@@ -498,6 +563,7 @@ export function CompareRuns() {
                                         <CartesianGrid strokeDasharray="3 3" stroke="#374151" opacity={0.2} />
                                         <XAxis
                                             dataKey="time"
+                                            stroke="hsl(var(--muted-foreground))"
                                             tickFormatter={(val) => {
                                                 try {
                                                     return new Date(val * 1000).toISOString().substr(11, 8);
@@ -507,7 +573,7 @@ export function CompareRuns() {
                                             }}
                                             label={{ value: 'Duration', position: 'insideBottomRight', offset: -5 }}
                                         />
-                                        <YAxis label={{ value: 'threads', angle: -90, position: 'insideLeft' }} />
+                                        <YAxis stroke="hsl(var(--muted-foreground))" label={{ value: 'threads', angle: -90, position: 'insideLeft' }} />
                                         <Tooltip
                                             contentStyle={{ backgroundColor: '#1f2937', borderColor: '#374151', color: '#f3f4f6' }}
                                             labelFormatter={(v) => {

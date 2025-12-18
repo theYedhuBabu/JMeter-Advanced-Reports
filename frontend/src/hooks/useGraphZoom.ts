@@ -3,7 +3,7 @@ import { useState } from 'react';
 export const useGraphZoom = () => {
     const [refAreaLeft, setRefAreaLeft] = useState<string | number | null>(null);
     const [refAreaRight, setRefAreaRight] = useState<string | number | null>(null);
-    const [zoomDomain, setZoomDomain] = useState<{ x: [number, number] } | null>(null);
+    const [zoomIndices, setZoomIndices] = useState<{ start: number; end: number } | null>(null);
 
     const onMouseDown = (e: any) => {
         if (e && e.activeLabel) {
@@ -26,17 +26,13 @@ export const useGraphZoom = () => {
             const leftIndex = data.findIndex(d => d[timeKey] === left);
             const rightIndex = data.findIndex(d => d[timeKey] === right);
 
-            if (leftIndex > rightIndex) {
-                [left, right] = [right, left];
-            }
+            if (leftIndex > -1 && rightIndex > -1) {
+                const start = Math.min(leftIndex, rightIndex);
+                const end = Math.max(leftIndex, rightIndex);
 
-            if (leftIndex !== rightIndex) {
-                // We are zooming by index/category (formattedTime string), so we set the domain to the values
-                // But Recharts categorical axis domain works best with indices or the exact string values if they are unique.
-                // Since formattedTime might not be unique if granularity is small (though it should be), 
-                // it's safer to rely on the data index or just the values if they are unique.
-                // However, Recharts XAxis type="category" (default for strings) handles domain as [startVal, endVal].
-                setZoomDomain({ x: [left as any, right as any] });
+                if (start !== end) {
+                    setZoomIndices({ start, end });
+                }
             }
         }
         setRefAreaLeft(null);
@@ -44,7 +40,7 @@ export const useGraphZoom = () => {
     };
 
     const resetZoom = () => {
-        setZoomDomain(null);
+        setZoomIndices(null);
         setRefAreaLeft(null);
         setRefAreaRight(null);
     };
@@ -52,7 +48,7 @@ export const useGraphZoom = () => {
     return {
         refAreaLeft,
         refAreaRight,
-        zoomDomain,
+        zoomIndices,
         onMouseDown,
         onMouseMove,
         onMouseUp,

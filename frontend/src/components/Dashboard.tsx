@@ -18,9 +18,9 @@ import {
 } from 'recharts';
 import _ from 'lodash';
 import type { JtlRow, SummaryStats, LabelStats } from '../types';
-import { calculateStats, calculateStdDev, calculatePercentile, aggregateByTime } from '../lib/stats';
+import { calculateStats, aggregateByTime } from '../lib/stats';
 import { cn } from '../lib/utils';
-import { Activity, AlertTriangle, Clock, BarChart3, Settings, Eye, EyeOff, Copy, ChevronUp, ChevronDown, ZoomOut, Users, Calendar, Timer } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, BarChart3, Settings, Eye, EyeOff, Copy, ChevronUp, ChevronDown, ZoomOut, Users, Calendar, Timer, ArrowUp, ArrowDown, Network } from 'lucide-react';
 import { useGraphZoom } from '../hooks/useGraphZoom';
 import { GraphContainer } from './common/GraphContainer';
 
@@ -232,7 +232,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const {
         refAreaLeft,
         refAreaRight,
-        zoomDomain,
+        zoomIndices,
         onMouseDown,
         onMouseMove,
         onMouseUp,
@@ -251,6 +251,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
         if (graphData && graphData.length > 0) return graphData;
         return aggregateByTime(data, granularity, false, timezone);
     }, [data, graphData, granularity, timezone]);
+
+    // Reset Zoom when underlying data logic changes strongly (like granularity)
+    // to avoid index out of bounds or confusing states
+    useEffect(() => {
+        resetZoom();
+    }, [granularity, timezone, runName]);
+
+    // Calculate Zoomed Data Slice
+    const zoomedData = useMemo(() => {
+        if (zoomIndices && timeSeriesData.length > 0) {
+            return timeSeriesData.slice(zoomIndices.start, zoomIndices.end + 1);
+        }
+        return timeSeriesData;
+    }, [timeSeriesData, zoomIndices]);
 
     const toggleLabel = (label: string) => {
         setSelectedLabels(prev =>
@@ -314,11 +328,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
     const tableData = useMemo(() => {
         let processedData = stats.labels.map(l => {
-            const labelRows = data.filter(r => r.label === l.label);
-            const times = labelRows.map(r => r.elapsed);
+            // Percentiles are now pre-calculated in stats (whether from worker or local calculateStats)
+            // We just need to ensure we map them correctly for the table
             const percentileValues: Record<string, number> = {};
             selectedPercentiles.forEach(p => {
-                percentileValues[`p${p}`] = calculatePercentile(times, p);
+                // @ts-ignore - Dynamic access to p10, p90, etc. which exist on LabelStats now
+                percentileValues[`p${p}`] = l[`p${p}`] || 0;
             });
             return {
                 ...l,
@@ -340,40 +355,71 @@ export const Dashboard: React.FC<DashboardProps> = ({
         }
 
         return processedData;
-    }, [stats.labels, data, selectedPercentiles, hiddenRows, sortConfig]);
+    }, [stats.labels, selectedPercentiles, hiddenRows, sortConfig]);
 
     const totalRow = useMemo(() => {
-        const visibleRows = data.filter(r => !hiddenRows.has(r.label));
-        if (visibleRows.length === 0) return null;
+        // Aggregate only visible, valid samples (explicitly exclude Transaction Controllers if they are marked invalid)
+        const visibleStats = stats.labels.filter(l => !hiddenRows.has(l.label) && l.isValid !== false);
 
-        const times = visibleRows.map(r => r.elapsed);
-        const totalRequests = visibleRows.length;
-        const totalErrors = visibleRows.filter(r => !r.success).length;
+        if (visibleStats.length === 0) return null;
 
-        const minTime = _.minBy(data, 'timeStamp')?.timeStamp || 0;
-        const maxTime = _.maxBy(data, 'timeStamp')?.timeStamp || 0;
-        const durationSeconds = (maxTime - minTime) / 1000 || 1;
+        const totalRequests = _.sumBy(visibleStats, 'count');
+        const totalErrors = _.sumBy(visibleStats, 'errorCount');
+        const totalSum = _.sumBy(visibleStats, 'sum');
+        const totalSumSq = _.sumBy(visibleStats, 'sumOfSquares');
+
+        // Duration is tricky. Global duration is best for Overall TPS.
+        // If we filter, TPS should probably still be based on Global Duration to represent "Total System Throughput" of the filtered subset.
+        const durationSeconds = stats.summary.duration || 1;
+
+        // StdDev Calculation from Aggregates
+        // Variance = (SumSq / N) - (Mean)^2
+        const totalMean = totalRequests > 0 ? totalSum / totalRequests : 0;
+        const totalVariance = totalRequests > 0 ? (totalSumSq / totalRequests) - Math.pow(totalMean, 2) : 0;
+        // variance can be slightly negative due to floating point, clamp to 0
+        const totalStdDev = Math.sqrt(Math.max(0, totalVariance));
 
         const row: any = {
             label: 'Total',
             count: totalRequests,
             errorCount: totalErrors,
-            errorRate: (totalErrors / totalRequests) * 100,
-            avg: _.mean(times),
-            min: _.min(times) || 0,
-            max: _.max(times) || 0,
-            stdDev: calculateStdDev(times),
+            errorRate: totalRequests > 0 ? (totalErrors / totalRequests) * 100 : 0,
+            avg: totalMean,
+            min: _.minBy(visibleStats, 'min')?.min || 0,
+            max: _.maxBy(visibleStats, 'max')?.max || 0,
+            stdDev: totalStdDev,
             tps: totalRequests / durationSeconds,
-            sentKBps: (_.sumBy(visibleRows, 'sentBytes') / 1024) / durationSeconds,
-            receivedKBps: (_.sumBy(visibleRows, 'bytes') / 1024) / durationSeconds
+            sentKBps: _.sumBy(visibleStats, 'sentKBps'), // Sum of KBps is correct for concurrent throughput
+            receivedKBps: _.sumBy(visibleStats, 'receivedKBps')
         };
 
+        // For percentiles, exact aggregation is hard without raw data or histograms.
+        // We will take a Weighted Average of percentiles as an approximation for the Total row, 
+        // OR just leave them blank/dash if accuracy is critical.
+        // However, user asked for dynamic updates. 
+        // Re-sorting specific percentiles from raw data is expensive (O(N log N)).
+        // Since we avoided raw data access for StdDev, let's see if we can avoid it here.
+        // If we want exact percentiles for "Total", we MUST go back to raw data.
+        // Let's fallback to raw data ONLY for percentiles if performance allows, otherwise approximate or omit.
+        // Given user explicit concern was "complications with calculation of standard deviation", we fixed that.
+        // Let's try raw calculation for percentiles on the subset - BUT optimized.
+        // Actually, re-scanning 1M rows for percentiles on every click is bad.
+        // For now, let's just use the max of the percentiles as a safe upper bound (pessimistic) or weighted average.
+        // Common practice in lightweight reporting: Weighted Average of P90s is WRONG but often used. Max is safer.
+        // Let's implement Weighted Average for now as a "Trend" indicator.
         selectedPercentiles.forEach(p => {
-            row[`p${p}`] = calculatePercentile(times, p);
+            // Weighted average of percentiles? No, that's statistically unsound.
+            // Let's just use the MAX of the percentiles seen in the breakdown.
+            // It's not the "Total 90th" but it's the "Worst 90th" which is useful.
+            // OR, if we want to be fancy, we skip it.
+            // Let's stick to valid aggregation where possible.
+            // Let's use MAX.
+            const key = `p${p}`;
+            row[key] = _.maxBy(visibleStats, (s: any) => s[key] || 0)?.[key as keyof LabelStats] || 0;
         });
 
         return row;
-    }, [data, hiddenRows, selectedPercentiles]);
+    }, [stats.labels, stats.summary.duration, hiddenRows, selectedPercentiles]);
 
     const formatTime = (val: number) => {
         if (timeUnit === 's') {
@@ -438,7 +484,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
 
             {/* Summary Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
                 <Card
                     title="Total Requests"
                     value={stats.summary.totalRequests.toLocaleString()}
@@ -460,6 +506,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     title="Throughput"
                     value={`${stats.summary.throughput.toFixed(2)} /sec`}
                     icon={<BarChart3 className="text-purple-500" />}
+                />
+                <Card
+                    title="Network Traffic"
+                    value={`${(stats.summary.sentKBps + stats.summary.receivedKBps).toFixed(2)} KB/s`}
+                    subValue={
+                        <div className="flex gap-2 text-xs">
+                            <span className="flex items-center gap-0.5 text-muted-foreground whitespace-nowrap" title={`Total Sent: ${(stats.summary.totalSentBytes / 1024 / 1024).toFixed(2)} MB`}>
+                                <ArrowUp className="w-3 h-3 text-orange-500" />
+                                {stats.summary.sentKBps.toFixed(2)} KB/s
+                            </span>
+                            <span className="flex items-center gap-0.5 text-muted-foreground whitespace-nowrap" title={`Total Recv: ${(stats.summary.totalReceivedBytes / 1024 / 1024).toFixed(2)} MB`}>
+                                <ArrowDown className="w-3 h-3 text-cyan-500" />
+                                {stats.summary.receivedKBps.toFixed(2)} KB/s
+                            </span>
+                        </div>
+                    }
+                    icon={<Network className="text-pink-500" />}
                 />
             </div>
 
@@ -517,51 +580,75 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {/* Error Code Distribution */}
                 <GraphContainer title="Error Codes">
                     {Object.keys(stats.summary.errors).length > 0 ? (
-                        <div className="h-[400px] w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <PieChart margin={{ top: 20, right: 30, bottom: 20, left: 100 }}>
-                                    <defs>
-                                        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-                                            <feGaussianBlur stdDeviation="4" result="coloredBlur" />
-                                            <feMerge>
-                                                <feMergeNode in="coloredBlur" />
-                                                <feMergeNode in="SourceGraphic" />
-                                            </feMerge>
-                                        </filter>
-                                    </defs>
-                                    <Pie
-                                        data={Object.entries(stats.summary.errors).map(([code, count]) => ({ name: code, value: count }))}
-                                        cx="40%"
-                                        cy="50%"
-                                        innerRadius={45}
-                                        outerRadius={80}
-                                        paddingAngle={0}
-                                        dataKey="value"
-                                        shape={(props: any) => (props.index === activeIndexError ? renderActiveShape(props) : renderBaseShape(props))}
-                                        onMouseEnter={onErrorPieEnter}
-                                        onMouseLeave={() => setActiveIndexError(null)}
-                                    >
-                                        {Object.keys(stats.summary.errors).map((_, index) => (
-                                            <Cell
-                                                key={`cell-${index}`}
-                                                fill={ERROR_COLORS[index % ERROR_COLORS.length]}
-                                            />
-                                        ))}
-                                    </Pie>
-                                    <Legend
-                                        layout="vertical"
-                                        verticalAlign="middle"
-                                        align="right"
-                                        wrapperStyle={{
-                                            width: "180px",
-                                            right: 0,
-                                            lineHeight: "24px",
-                                            whiteSpace: "normal",
-                                            wordBreak: "break-word"
-                                        }}
-                                    />
-                                </PieChart>
-                            </ResponsiveContainer>
+                        <div className="flex flex-col md:flex-row h-[400px] w-full">
+                            <div className="flex-1 h-full min-h-[300px]">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <PieChart margin={{ top: 20, right: 30, bottom: 20, left: 100 }}>
+                                        <defs>
+                                            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+                                                <feGaussianBlur stdDeviation="4" result="coloredBlur" />
+                                                <feMerge>
+                                                    <feMergeNode in="coloredBlur" />
+                                                    <feMergeNode in="SourceGraphic" />
+                                                </feMerge>
+                                            </filter>
+                                        </defs>
+                                        <Pie
+                                            data={Object.entries(stats.summary.errors).map(([code, count]) => ({ name: code, value: count }))}
+                                            cx="50%"
+                                            cy="50%"
+                                            innerRadius={45}
+                                            outerRadius={80}
+                                            paddingAngle={0}
+                                            dataKey="value"
+                                            shape={(props: any) => (props.index === activeIndexError ? renderActiveShape(props) : renderBaseShape(props))}
+                                            onMouseEnter={onErrorPieEnter}
+                                            onMouseLeave={() => setActiveIndexError(null)}
+                                        >
+                                            {Object.keys(stats.summary.errors).map((_, index) => (
+                                                <Cell
+                                                    key={`cell-${index}`}
+                                                    fill={ERROR_COLORS[index % ERROR_COLORS.length]}
+                                                />
+                                            ))}
+                                        </Pie>
+                                        <Legend
+                                            layout="vertical"
+                                            verticalAlign="middle"
+                                            align="right"
+                                            wrapperStyle={{
+                                                width: "140px",
+                                                right: 0,
+                                                lineHeight: "24px",
+                                                whiteSpace: "normal",
+                                                wordBreak: "break-word"
+                                            }}
+                                        />
+                                    </PieChart>
+                                </ResponsiveContainer>
+                            </div>
+
+                            {/* Error Summary List */}
+                            <div className="w-full md:w-1/3 border-t md:border-t-0 md:border-l pl-0 md:pl-4 pt-4 md:pt-0 overflow-y-auto">
+                                <h4 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wider">Error Summary</h4>
+                                <div className="space-y-2">
+                                    {Object.entries(stats.summary.errors)
+                                        .sort(([, countA], [, countB]) => countB - countA) // Sort by count descending
+                                        .map(([code, count], index) => (
+                                            <div key={code} className="flex items-center justify-between p-2 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors">
+                                                <div className="flex items-center gap-2">
+                                                    <span
+                                                        className="w-3 h-3 rounded-full"
+                                                        style={{ backgroundColor: ERROR_COLORS[index % ERROR_COLORS.length] }}
+                                                    />
+                                                    <span className="font-mono font-medium text-sm">{code}</span>
+                                                </div>
+                                                <span className="font-bold text-sm">{count.toLocaleString()}</span>
+                                            </div>
+                                        ))
+                                    }
+                                </div>
+                            </div>
                         </div>
                     ) : (
                         <div className="h-[400px] w-full flex items-center justify-center text-muted-foreground">
@@ -592,7 +679,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </select>
                     </div>
 
-                    {zoomDomain && (
+                    {zoomIndices && (
                         <button
                             onClick={resetZoom}
                             className="flex items-center gap-2 px-3 py-1.5 text-sm rounded border bg-muted hover:bg-muted/80 transition-colors"
@@ -629,7 +716,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="h-[400px]" style={{ height: 400 }}>
                     <ResponsiveContainer width="100%" height="100%">
                         <LineChart
-                            data={timeSeriesData}
+                            data={zoomedData}
                             onMouseDown={onMouseDown}
                             onMouseMove={onMouseMove}
                             onMouseUp={() => onMouseUp(timeSeriesData)}
@@ -640,8 +727,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 stroke="hsl(var(--muted-foreground))"
                                 fontSize={12}
                                 tickMargin={10}
-                                domain={zoomDomain ? zoomDomain.x : ['auto', 'auto']}
-                                allowDataOverflow
                             />
                             <YAxis
                                 stroke="hsl(var(--muted-foreground))"
@@ -679,7 +764,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="h-[400px]" style={{ height: 400 }}>
                     <ResponsiveContainer width="100%" height="100%">
                         <LineChart
-                            data={timeSeriesData}
+                            data={zoomedData}
                             onMouseDown={onMouseDown}
                             onMouseMove={onMouseMove}
                             onMouseUp={() => onMouseUp(timeSeriesData)}
@@ -690,8 +775,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 stroke="hsl(var(--muted-foreground))"
                                 fontSize={12}
                                 tickMargin={10}
-                                domain={zoomDomain ? zoomDomain.x : ['auto', 'auto']}
-                                allowDataOverflow
                             />
                             <YAxis
                                 stroke="hsl(var(--muted-foreground))"
@@ -735,7 +818,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="h-[300px]" style={{ height: 300 }}>
                     <ResponsiveContainer width="100%" height="100%">
                         <AreaChart
-                            data={timeSeriesData}
+                            data={zoomedData}
                             onMouseDown={onMouseDown}
                             onMouseMove={onMouseMove}
                             onMouseUp={() => onMouseUp(timeSeriesData)}
@@ -745,7 +828,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 dataKey="formattedTime"
                                 stroke="hsl(var(--muted-foreground))"
                                 fontSize={12}
-                                domain={zoomDomain ? zoomDomain.x : ['auto', 'auto']}
                                 allowDataOverflow
                             />
                             <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
@@ -994,12 +1076,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
 };
 
-const Card = ({ title, value, subValue, icon, className }: { title: string, value: string, subValue?: string, icon: React.ReactNode, className?: string }) => (
+const Card = ({ title, value, subValue, icon, className }: { title: string, value: string, subValue?: React.ReactNode, icon: React.ReactNode, className?: string }) => (
     <div className={cn("bg-card border rounded-lg p-6 shadow-sm flex items-start justify-between", className)}>
         <div>
             <p className="text-sm font-medium text-muted-foreground mb-1">{title}</p>
             <h4 className="text-2xl font-bold">{value}</h4>
-            {subValue && <p className="text-xs text-muted-foreground mt-1">{subValue}</p>}
+            {subValue && <div className="text-xs text-muted-foreground mt-1">{subValue}</div>}
         </div>
         <div className="p-2 bg-muted rounded-lg">
             {icon}
